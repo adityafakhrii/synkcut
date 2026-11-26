@@ -497,7 +497,7 @@ pub(crate) async fn mux_export_mp4_internal(
         ExportProgressEvent {
             stage: "muxing".to_string(),
             percent: 82.0,
-            message: "FFmpeg Sidecar mencampur Voiceover, BGM Auto-Ducking, & SFX...".to_string(),
+            message: "Menggabungkan suara, musik latar, dan efek suara...".to_string(),
         },
     );
 

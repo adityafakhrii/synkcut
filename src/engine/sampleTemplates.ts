@@ -25,9 +25,9 @@ export const BUILTIN_SAMPLES: SampleTemplate[] = [
     title: "Cara Kerja Internet (AI Motion)",
     format: "education",
     summary:
-      "Tanpa footage kamera — full animasi 2D native: diagram alur DNS, grafik Edge CDN, terminal kode, & cerita stick-figure.",
+      "Tanpa perlu rekam video — animasi 2D penuh: diagram alur, grafik perbandingan, dan ilustrasi karakter.",
     captionLabel: "Bold Pop",
-    motionLabel: "AI Motion 2D (4 Engine)",
+    motionLabel: "Animasi 2D Penuh",
     durationLabel: "00:15.2",
     isAiMotion: true,
     roles: ["hook", "body", "body", "cta"],
@@ -127,9 +127,9 @@ export const BUILTIN_SAMPLES: SampleTemplate[] = [
     title: "Bedah Isi Smartphone 3D",
     format: "review",
     summary:
-      "Teardown 3D WebGL real-time 6 lapis komponen HP + perbandingan benchmark & kartu ringkasan teknis, 100% lokal.",
+      "Animasi 3D bedah 6 lapisan komponen HP + grafik perbandingan & kartu ringkasan, langsung di komputer kamu.",
     captionLabel: "Neon Tech",
-    motionLabel: "3D Breakdown + Chart",
+    motionLabel: "Animasi 3D + Grafik",
     durationLabel: "00:12.6",
     isAiMotion: true,
     roles: ["hook", "body", "cta"],

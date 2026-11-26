@@ -271,7 +271,7 @@ pub async fn ai_generate_hyperframe_video(
     let resolved = byok::resolve_active_provider(&app)?;
     let _ = app.emit(
         "generation-progress",
-        "Menyusun komposisi HyperFrames (Three.js + GSAP + SVG + Impeccable)...",
+        "Sedang merancang animasi 3D & tata letak video...",
     );
 
     // Lock beats & words 100% to actual voiceover file duration on disk!
@@ -460,7 +460,7 @@ pub async fn ai_generate_hyperframe_video(
 
     let _ = app.emit(
         "generation-progress",
-        "Tahap 2/2: Menginspeksi 3 frame asli & memoles visual (Impeccable Vision Critic)...",
+        "Mengecek hasil gambar & merapikan detail akhir...",
     );
 
     let sample_times = [

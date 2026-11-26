@@ -13,18 +13,18 @@ export const AI_MOTION_ENGINES: Array<{
 }> = [
   {
     id: "hyperframe",
-    label: "HyperFrames v3 · Three.js + GSAP + Impeccable",
-    shortDesc: "Komposisi HTML5 + Three.js r187 + GSAP 3 + SVG terverifikasi anti-slop",
+    label: "Sinematik 3D + Teks",
+    shortDesc: "Animasi 3D editorial, teks berjalan sinkron, dan tata letak bersih otomatis",
   },
   {
     id: "diorama_3d",
-    label: "3D Diorama & Karakter (By-Code)",
-    shortDesc: "Dunia 3D cutaway PBR siang hari + karakter berpose + kamera 3D kontinu",
+    label: "Animasi 3D",
+    shortDesc: "Adegan 3D kustom dengan karakter, pencahayaan alami, dan pergerakan kamera halus",
   },
   {
     id: "custom_code",
-    label: "2D Motion Bebas AI (Tanpa Template)",
-    shortDesc: "Kode animasi 2D baru 100% kustom berbasis Motion Skills & Spring SDK",
+    label: "Animasi 2D",
+    shortDesc: "Ilustrasi dan animasi 2D kustom yang digambar otomatis sesuai naskah",
   },
   {
     id: "flow_diagram",

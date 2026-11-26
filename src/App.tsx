@@ -704,7 +704,7 @@ export default function App() {
                 style={{ color: activeProviderConfigured ? "var(--success)" : "var(--role-hook)" }}
               />
               <span className="truncate font-medium">
-                {activeProviderConfigured ? `BYOK · ${providerDisplayName}` : "Atur BYOK"}
+                {activeProviderConfigured ? `Kunci AI · ${providerDisplayName}` : "Atur Kunci AI"}
               </span>
             </span>
             <span

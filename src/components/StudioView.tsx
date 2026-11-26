@@ -2480,7 +2480,7 @@ export default function StudioView({
                 }}
               >
                 <Shield className="h-3.5 w-3.5" />
-                Safe Zone
+                Batas Aman
               </button>
             </div>
 

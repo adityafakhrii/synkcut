@@ -658,9 +658,7 @@ export default function WizardView({
           (visualMode === "motion" || footageClips.length === 0)
         ) {
           attempted3d = true;
-          setAssembleStatus(
-            "HyperFrames v3 + 6 Craft Skills: Merancang HTML5 + Three.js + GSAP + SVG..."
-          );
+          setAssembleStatus("Sedang merancang animasi 3D & tata letak video...");
           rawProj = await aiGenerateHyperframeVideo({
             projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "HyperFrames Video",
             format,
@@ -683,7 +681,7 @@ export default function WizardView({
           (visualMode === "motion" || footageClips.length === 0)
         ) {
           attempted3d = true;
-          setAssembleStatus("Tahap 1/2: Membangun objek, pencahayaan & dunia 3D...");
+          setAssembleStatus("Sedang membangun animasi 3D sesuai naskah...");
           rawProj = await aiGenerate3dDiorama({
             projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "3D Scene",
             format,
@@ -703,7 +701,7 @@ export default function WizardView({
           });
         } else {
           setAssembleStatus(
-            `3/3 Menulis kode motion 2D untuk ${syncedBeats.length} beat secara paralel...`
+            `Sedang menggambar animasi untuk ${syncedBeats.length} bagian video...`
           );
           rawProj = await aiGenerateBeatCodes({
             projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "Konten Baru",
@@ -1427,7 +1425,7 @@ export default function WizardView({
                         }}
                       >
                         <Volume2 className="h-3.5 w-3.5" />
-                        TTS AI
+                        Suara AI
                       </button>
                       <button
                         type="button"
@@ -1447,7 +1445,7 @@ export default function WizardView({
                       <div className="space-y-3">
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                           <div>
-                            <label className="mb-1 block text-xs font-semibold">Mesin TTS</label>
+                            <label className="mb-1 block text-xs font-semibold">Sumber Suara</label>
                             <select
                               value={ttsEngine}
                               onChange={(e) => {
@@ -1458,9 +1456,9 @@ export default function WizardView({
                               }}
                               className="ui-input w-full rounded-md px-2.5 py-2 text-xs font-medium"
                             >
-                              <option value="gemini">Gemini Native TTS</option>
-                              <option value="openai">OpenAI TTS</option>
-                              <option value="windows_offline">Windows Offline (Gratis)</option>
+                              <option value="gemini">Suara AI Gemini</option>
+                              <option value="openai">Suara AI OpenAI</option>
+                              <option value="windows_offline">Suara Bawaan Windows (Gratis)</option>
                             </select>
                           </div>
                           {ttsEngine !== "windows_offline" && (
@@ -1703,10 +1701,10 @@ export default function WizardView({
                         }}
                       >
                         {[
-                          { id: "hyperframe" as const, label: "HyperFrames v3", Icon: Layers },
-                          { id: "auto" as const, label: "Otomatis AI", Icon: Sparkles },
-                          { id: "3d_diorama" as const, label: "3D Scene", Icon: Box },
-                          { id: "2d_freeform" as const, label: "2D Motion", Icon: Shapes },
+                          { id: "hyperframe" as const, label: "Sinematik 3D + Teks", Icon: Layers },
+                          { id: "auto" as const, label: "Pilihkan Otomatis", Icon: Sparkles },
+                          { id: "3d_diorama" as const, label: "Animasi 3D", Icon: Box },
+                          { id: "2d_freeform" as const, label: "Animasi 2D", Icon: Shapes },
                         ].map((opt) => {
                           const active = mediumChoice === opt.id;
                           const OptIcon = opt.Icon;
@@ -1740,15 +1738,15 @@ export default function WizardView({
                     }}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span style={{ color: "var(--text-muted)" }}>Medium Visual</span>
+                      <span style={{ color: "var(--text-muted)" }}>Gaya Video</span>
                       <span className="text-right font-semibold">
                         {visualMode === "footage"
-                          ? `Auto-Cut ${footageClips.length} Klip Footage`
+                          ? `Potong Otomatis ${footageClips.length} Klip Video`
                           : resolvedMedium === "hyperframe"
-                            ? "HyperFrames v3 (Three.js + GSAP + SVG + Impeccable)"
+                            ? "Sinematik 3D + Teks Editorial"
                             : resolvedMedium === "3d_diorama"
-                              ? "3D Diorama & Karakter (Three.js · 0 Kredit Video)"
-                              : "2D Motion Bebas AI (Tanpa Template)"}
+                              ? "Animasi 3D & Karakter"
+                              : "Animasi 2D Kustom"}
                       </span>
                     </div>
                     <div className="flex items-start justify-between gap-2">
@@ -1756,21 +1754,21 @@ export default function WizardView({
                       <span className="text-right font-semibold">
                         {styleRefResult?.customDesign?.name
                           ? `Meniru "${styleRefResult.customDesign.name}"`
-                          : "Dirancang otomatis dari topik & script"}
+                          : "Dirancang otomatis dari topik & naskah"}
                       </span>
                     </div>
                     <div className="flex items-start justify-between gap-2">
-                      <span style={{ color: "var(--text-muted)" }}>Subtitle &amp; Audio</span>
+                      <span style={{ color: "var(--text-muted)" }}>Teks &amp; Musik</span>
                       <span className="text-right font-semibold">
                         {resolvedMedium === "3d_diorama"
-                          ? "Subtitle Tengah Shorts · BGM & SFX Otomatis"
-                          : "Subtitle Kinetik Sinkron · BGM & SFX Otomatis"}
+                          ? "Teks tengah layar · Musik & efek suara otomatis"
+                          : "Teks berjalan sinkron · Musik & efek suara otomatis"}
                       </span>
                     </div>
                     <div className="flex items-start justify-between gap-2">
-                      <span style={{ color: "var(--text-muted)" }}>Verifikasi Kualitas</span>
+                      <span style={{ color: "var(--text-muted)" }}>Pengecekan Otomatis</span>
                       <span className="text-right font-semibold" style={{ color: "var(--accent)" }}>
-                        Cek 4 Frame + Auto-Repair Aktif
+                        Cek Visual &amp; Rapikan Otomatis
                       </span>
                     </div>
                   </div>
@@ -1792,7 +1790,7 @@ export default function WizardView({
                         Sesuaikan Manual (Opsional)
                       </span>
                       <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
-                        Subtitle · BGM · SFX
+                        Teks · Musik · Efek Suara
                       </span>
                     </summary>
 
@@ -1816,7 +1814,7 @@ export default function WizardView({
                           </select>
                         </div>
                         <div>
-                          <label className="mb-1 block text-[11px] font-semibold">Backsound (BGM)</label>
+                          <label className="mb-1 block text-[11px] font-semibold">Musik Latar</label>
                           <select
                             value={bgmPreset}
                             onChange={(e) => setBgmPreset(e.target.value)}
@@ -1890,7 +1888,7 @@ export default function WizardView({
 
                       <div className="grid grid-cols-2 gap-2">
                         <label className="flex items-center justify-between rounded px-2.5 py-1.5 text-[11px] cursor-pointer" style={{ backgroundColor: "var(--bg-panel)" }}>
-                          <span>Auto-Ducking BGM</span>
+                          <span>Kecilkan Musik Saat Bicara</span>
                           <input
                             type="checkbox"
                             checked={autoDucking}
@@ -1898,7 +1896,7 @@ export default function WizardView({
                           />
                         </label>
                         <label className="flex items-center justify-between rounded px-2.5 py-1.5 text-[11px] cursor-pointer" style={{ backgroundColor: "var(--bg-panel)" }}>
-                          <span>Auto SFX Transisi</span>
+                          <span>Efek Suara Otomatis</span>
                           <input
                             type="checkbox"
                             checked={autoSfx}
@@ -1986,12 +1984,12 @@ export default function WizardView({
                   <div className="font-bold">{projectTitle || "Konten Baru"}</div>
                   <div className="font-mono-num text-[11px]" style={{ color: "var(--text-secondary)" }}>
                     {visualMode === "footage"
-                      ? `Footage (${footageClips.length} klip)`
+                      ? `Klip Video (${footageClips.length} klip)`
                       : resolvedMedium === "hyperframe"
-                        ? "HyperFrames v3 (6 Craft Skills)"
+                        ? "Sinematik 3D + Teks"
                         : resolvedMedium === "3d_diorama"
-                          ? "3D Scene (By-Code)"
-                          : "2D Motion Bebas AI"}
+                          ? "Animasi 3D"
+                          : "Animasi 2D"}
                     {" · "}
                     {audioResult
                       ? `Suara tersinkron (${formatSec(audioResult.durationMs)})`

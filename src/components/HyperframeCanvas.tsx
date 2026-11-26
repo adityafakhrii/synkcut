@@ -94,7 +94,7 @@ export default function HyperframeCanvas({
     const timeoutId = window.setTimeout(() => {
       if (!cancelled && !readyRef.current) {
         setIsLoading(false);
-        const msg = "window.render(t) belum tersedia pada komposisi HTML.";
+        const msg = "Tampilan video belum siap dimuat. Coba buka ulang proyek ini.";
         setRuntimeErr(msg);
         onRuntimeError?.(msg);
       }
@@ -158,7 +158,7 @@ export default function HyperframeCanvas({
           className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-medium"
           style={{ backgroundColor: "rgba(14, 18, 24, 0.72)", color: "#e2e8f0" }}
         >
-          Memuat mesin HyperFrames 3D + GSAP...
+          Menyiapkan pratinjau video...
         </div>
       )}
 
@@ -171,7 +171,7 @@ export default function HyperframeCanvas({
             border: "1px solid rgba(248, 113, 113, 0.5)",
           }}
         >
-          HyperFrames Warning: {runtimeErr}
+          Peringatan Pratinjau: {runtimeErr}
         </div>
       )}
 

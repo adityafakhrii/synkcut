@@ -26,14 +26,14 @@ export interface DesignReferencePanelProps {
 }
 
 const LAYER_LABELS: Record<string, string> = {
-  yt_4frames: "YouTube · 4 Frame Vision",
-  yt_dlp: "yt-dlp · 4 frame",
-  gemini_direct: "Gemini Video",
-  oembed_thumbnail: "YouTube + Custom AI",
-  url_vision: "Web Vision AI",
-  url_context: "Web + Custom AI",
-  vision_ai: "Vision AI Custom",
-  custom_ai: "Custom Art Direction AI",
+  yt_4frames: "Referensi YouTube",
+  yt_dlp: "Referensi YouTube",
+  gemini_direct: "Analisa Video AI",
+  oembed_thumbnail: "Referensi YouTube",
+  url_vision: "Referensi Website",
+  url_context: "Referensi Website",
+  vision_ai: "Analisa Gambar AI",
+  custom_ai: "Arahan Gaya AI",
   local_fallback: "Analisis Warna Lokal",
 };
 
@@ -498,7 +498,7 @@ export default function DesignReferencePanel({
             Pilih Klip Video Referensi (MP4/MOV)
           </button>
           <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-            FFmpeg membaca 3 frame sampel untuk menyusun palet & arahan desain custom.
+            Synkcut mengambil 3 cuplikan video untuk meniru palet warna &amp; gaya visualnya.
           </p>
         </div>
       )}
@@ -637,8 +637,8 @@ export default function DesignReferencePanel({
               }}
             >
               {value.customDesign.renderMedium === "3d_diorama"
-                ? "Medium: 3D Diorama"
-                : "Medium: 2D Motion"}
+                ? "Gaya: Animasi 3D"
+                : "Gaya: Animasi 2D"}
             </span>
             {value.customDesign.captionPlacement === "center_middle" && (
               <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--bg-elevated)" }}>

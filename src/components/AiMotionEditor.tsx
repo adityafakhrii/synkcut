@@ -214,23 +214,20 @@ export default function AiMotionEditor({ spec: rawSpec, sceneText, onChange }: A
       {spec.engine === "diorama_3d" && (
         <div className="space-y-2.5 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold">3D Diorama &amp; Karakter (By-Code)</span>
+            <span className="text-xs font-semibold">Animasi 3D</span>
             {spec.diorama3d?.verified && (
               <span
                 className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
                 style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
               >
-                {spec.diorama3d.verificationNote || "Lolos 4-Frame WebGL"}
+                Visual Terverifikasi
               </span>
             )}
           </div>
 
           <div className="flex flex-wrap gap-1.5 text-[10px]" style={{ color: "var(--text-secondary)" }}>
             <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--bg-elevated)" }}>
-              World: {spec.diorama3d?.worldPreset || "ground_cutaway"}
-            </span>
-            <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--bg-elevated)" }}>
-              Three.js PBR · 0 Kredit Video AI
+              Animasi 3D Lokal · Tanpa Kuota Kredit
             </span>
           </div>
 
@@ -327,7 +324,7 @@ export default function AiMotionEditor({ spec: rawSpec, sceneText, onChange }: A
 
           <details className="rounded-md p-2" style={{ backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border-subtle)" }}>
             <summary className="cursor-pointer text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
-              Inspektor Kode Motion (JS · renderBeat)
+              Pengaturan Lanjutan (Untuk Developer)
             </summary>
             <textarea
               rows={8}

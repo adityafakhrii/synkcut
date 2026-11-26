@@ -546,7 +546,7 @@ pub async fn export_hyperframe_mp4(
         ExportProgressEvent {
             stage: "init".to_string(),
             percent: 2.0,
-            message: "Membuka mesin render Headless Chrome/Edge (HyperFrames CDP)...".to_string(),
+            message: "Menyiapkan proses simpan video MP4...".to_string(),
         },
     );
 
@@ -648,9 +648,7 @@ pub async fn export_hyperframe_mp4(
                     stage: "encoding".to_string(),
                     percent: pct,
                     message: format!(
-                        "Merender frame HyperFrames {}/{} ({:.0}%)...",
-                        fidx + 1,
-                        total_frames,
+                        "Memproses video ({:.0}%)...",
                         ((fidx + 1) as f64 / (total_frames as f64)) * 100.0
                     ),
                 },

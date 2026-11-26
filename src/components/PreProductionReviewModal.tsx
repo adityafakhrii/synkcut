@@ -453,9 +453,7 @@ export default function PreProductionReviewModal({
       let rawProject: SynkcutProject;
       if (targetMedium === "hyperframe" && draft.visualMode !== "hybrid") {
         attempted3d = true;
-        setProgressText(
-          "HyperFrames v3 + 6 Craft Skills: Merancang HTML5 + Three.js + GSAP + SVG anti-slop..."
-        );
+        setProgressText("Sedang merancang animasi 3D & tata letak video...");
         rawProject = await aiGenerateHyperframeVideo({
           projectTitle: projectTitle.trim() || "HyperFrames Video",
           format: draft.format,
@@ -475,7 +473,7 @@ export default function PreProductionReviewModal({
         });
       } else if (targetMedium === "3d_diorama" && draft.visualMode !== "hybrid") {
         attempted3d = true;
-        setProgressText("Tahap 1/2: Membangun objek, pencahayaan & dunia 3D...");
+        setProgressText("Sedang membangun animasi 3D sesuai naskah...");
         rawProject = await aiGenerate3dDiorama({
           projectTitle: projectTitle.trim() || "3D Scene",
           format: draft.format,
@@ -495,7 +493,7 @@ export default function PreProductionReviewModal({
         });
       } else {
         setProgressText(
-          `Menulis kode motion 2D baru dari nol untuk ${activeBeats.length} beat secara paralel...`
+          `Sedang menggambar animasi untuk ${activeBeats.length} bagian video...`
         );
         rawProject = await aiGenerateBeatCodes({
           projectTitle: projectTitle.trim() || "Video AI Motion",
@@ -565,10 +563,10 @@ export default function PreProductionReviewModal({
                 }}
               >
                 <Sparkles className="h-3 w-3" />
-                Review Pre-Production
+                Cek Naskah &amp; Suara
               </span>
               <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                Cek script, dengarkan sampel suara dubbing, & konsep visual sebelum video digenerate
+                Cek naskah, dengarkan sampel suara, &amp; lihat rencana visual sebelum video dibuat
               </span>
             </div>
             <input
@@ -721,14 +719,14 @@ export default function PreProductionReviewModal({
                 }}
                 className="ui-input h-8 rounded-md px-2 text-xs"
               >
-                <option value="auto">Engine: Otomatis (Terbaik)</option>
+                <option value="auto">Suara: Otomatis (Terbaik)</option>
                 {byokStatus.providers.gemini?.configured && (
-                  <option value="gemini">Gemini TTS</option>
+                  <option value="gemini">Suara AI Gemini</option>
                 )}
                 {byokStatus.providers.openai?.configured && (
-                  <option value="openai">OpenAI TTS</option>
+                  <option value="openai">Suara AI OpenAI</option>
                 )}
-                <option value="windows_offline">Windows Offline TTS</option>
+                <option value="windows_offline">Suara Bawaan Windows (Gratis)</option>
               </select>
 
               <select
@@ -815,10 +813,10 @@ export default function PreProductionReviewModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
-                    3. Arahan Otomatis AI Director ({beats.length} Micro-Beat)
+                    3. Rencana Alur Video ({beats.length} Bagian)
                   </h3>
                   <p className="mt-0.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
-                    AI memilih medium, subtitle, &amp; backsound terbaik sesuai prompt/referensi lo — 100% by-code tanpa template &amp; tanpa kredit video AI.
+                    AI memilih gaya visual, teks berjalan, &amp; musik latar terbaik sesuai permintaanmu — langsung jadi tanpa pusing atur template.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -830,10 +828,10 @@ export default function PreProductionReviewModal({
                     }}
                   >
                     {[
-                      { id: "hyperframe" as const, label: "HyperFrames v3" },
-                      { id: "auto" as const, label: "Otomatis AI" },
-                      { id: "3d_diorama" as const, label: "3D Diorama" },
-                      { id: "2d_freeform" as const, label: "2D Motion" },
+                      { id: "hyperframe" as const, label: "Sinematik 3D + Teks" },
+                      { id: "auto" as const, label: "Pilihkan Otomatis" },
+                      { id: "3d_diorama" as const, label: "Animasi 3D" },
+                      { id: "2d_freeform" as const, label: "Animasi 2D" },
                     ].map((opt) => {
                       const active = mediumChoice === opt.id;
                       return (
@@ -882,18 +880,18 @@ export default function PreProductionReviewModal({
                     style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
                   >
                     {resolvedMedium === "hyperframe"
-                      ? "Aktif: HyperFrames v3 (Three.js + GSAP + SVG + Impeccable)"
+                      ? "Aktif: Sinematik 3D + Teks Editorial"
                       : resolvedMedium === "3d_diorama"
-                        ? "Aktif: 3D Scene (Three.js)"
-                        : "Aktif: 2D Motion Bebas (Canvas + SVG)"}
+                        ? "Aktif: Animasi 3D"
+                        : "Aktif: Animasi 2D"}
                   </span>
                   <span>
                     {resolvedMedium === "hyperframe"
-                      ? "6 Craft Skills aktif · HTML5 + Three.js r187 + GSAP 3 + SVG · Linter Anti-Slop + Neural TTS"
+                      ? "Animasi 3D + tata letak bersih · teks berjalan sinkron · musik & efek suara otomatis"
                       : aiMediumReason ||
                         (resolvedMedium === "3d_diorama"
-                          ? "Dunia 3D kustom sesuai prompt · kamera 3D kontinu · BGM & SFX otomatis"
-                          : "Kode animasi baru tiap beat · palet & tipografi kustom · BGM & SFX otomatis")}
+                          ? "Animasi 3D kustom sesuai topik · kamera halus · musik & efek suara otomatis"
+                          : "Animasi 2D kustom tiap bagian · warna & huruf sesuai tema · musik & efek suara otomatis")}
                   </span>
                 </div>
                 {activeDesign && (
@@ -939,7 +937,7 @@ export default function PreProductionReviewModal({
                             color: "var(--accent)",
                           }}
                         >
-                          Beat {idx + 1} · {beat.role}
+                          Bagian {idx + 1} · {beat.role === "hook" ? "Pembuka" : beat.role === "cta" ? "Penutup" : "Isi"}
                         </span>
                         <span className="font-mono-num text-[11px]" style={{ color: "var(--text-muted)" }}>
                           {(beat.startMs / 1000).toFixed(1)}s – {(beat.endMs / 1000).toFixed(1)}s (
@@ -1084,8 +1082,8 @@ export default function PreProductionReviewModal({
                 <CheckCircle2 className="h-4 w-4" style={{ color: "var(--accent)" }} />
                 <span>
                   {isFootageOnly
-                    ? "Siap potong otomatis multi-footage + dubbing"
-                    : "Mode Tanpa Template · 100% Kode Motion Baru + 4-Frame Auto-Verifier"}
+                    ? "Siap potong otomatis klip video + sinkronisasi suara"
+                    : "Animasi dibuat otomatis sesuai naskah · Pengecekan kualitas aktif"}
                 </span>
               </>
             )}

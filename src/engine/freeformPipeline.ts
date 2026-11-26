@@ -51,7 +51,7 @@ export async function verifyAndRepairProjectBeats(
     let passedHf = false;
     let lastErrHf = "";
 
-    onProgress?.("Memvalidasi 5 titik waktu HyperFrames (WebGL + GSAP + Impeccable)...");
+    onProgress?.("Memastikan semua adegan tampil mulus...");
 
     for (let attempt = 0; attempt < 3; attempt++) {
       const candidate: SynkcutProject = {
@@ -65,9 +65,9 @@ export async function verifyAndRepairProjectBeats(
         if (attempt > 0) repairedCount++;
         break;
       }
-      lastErrHf = check.error || "Error runtime pada komposisi HyperFrames.";
+      lastErrHf = check.error || "Tampilan video perlu dirapikan ulang.";
       if (attempt < 2 && isTauriRuntime()) {
-        onProgress?.(`Auto-repair HyperFrames (percobaan ${attempt + 1}/2)...`);
+        onProgress?.(`Merapikan tampilan adegan agar lebih pas (${attempt + 1}/2)...`);
         try {
           const repaired = await aiRepairHyperframeVideo({
             projectTitle: project.meta.name,

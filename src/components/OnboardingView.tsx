@@ -68,7 +68,7 @@ const PROVIDER_LIST: ProviderMeta[] = [
     name: "Google Gemini",
     badge: "Disarankan · Kuota Gratis",
     summary:
-      "Mendukung generate script, TTS, AI Director, dan analisa visual multimodal dengan kuota gratis harian.",
+      "Bisa bikin naskah, suara dubbing, ubah video lewat chat, dan baca gambar referensi (ada kuota gratis harian).",
     keyPlaceholder: "AIzaSy... atau AQ.A...",
     modelPlaceholder: "gemini-3.5-flash-lite",
     defaultModel: "gemini-3.5-flash-lite",
@@ -91,7 +91,7 @@ const PROVIDER_LIST: ProviderMeta[] = [
     id: "openai",
     name: "OpenAI",
     summary:
-      "Cocok jika lo sudah memiliki saldo API OpenAI untuk seri GPT-4.1 / GPT-5, Whisper transcription, dan TTS.",
+      "Cocok jika kamu sudah punya saldo API OpenAI untuk bikin naskah, ubah suara jadi teks, dan suara dubbing AI.",
     keyPlaceholder: "sk-proj-...",
     modelPlaceholder: "gpt-4.1-mini",
     defaultModel: "gpt-4.1-mini",
@@ -334,13 +334,13 @@ export default function OnboardingView({
       {mode === "onboarding" && (
         <div className="mb-6 flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-xl font-bold tracking-tight">Hubungkan AI Provider (BYOK)</h1>
+            <h1 className="text-xl font-bold tracking-tight">Hubungkan Kunci AI Kamu (BYOK)</h1>
             <p
               className="mt-1.5 max-w-2xl text-sm leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
             >
-              Synkcut memakai API Key atau Custom Model milik lo sendiri agar bebas biaya langganan
-              dan tanpa kuota kredit. Key disimpan terenkripsi di Windows Credential Manager dan
+              Synkcut tidak memakai sistem kuota kredit — cukup masukkan kunci API AI milikmu
+              sendiri (bisa pakai Google Gemini gratis). Kunci disimpan aman di komputer kamu dan
               tidak pernah dikirim ke server pihak ketiga.
             </p>
           </div>
