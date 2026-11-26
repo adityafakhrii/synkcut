@@ -431,8 +431,29 @@ export function buildGlobe(opts = {}) {
   return grp;
 }
 
+function toVec3(input) {
+  if (!input) return new THREE.Vector3(0, 0, 0);
+  if (typeof input.getWorldPosition === 'function') {
+    return input.getWorldPosition(new THREE.Vector3());
+  }
+  if (typeof input.clone === 'function' && typeof input.x === 'number') {
+    return input.clone();
+  }
+  if (Array.isArray(input)) {
+    return new THREE.Vector3(Number(input[0]) || 0, Number(input[1]) || 0, Number(input[2]) || 0);
+  }
+  if (typeof input === 'object' && ('x' in input || 'y' in input || 'z' in input)) {
+    return new THREE.Vector3(Number(input.x) || 0, Number(input.y) || 0, Number(input.z) || 0);
+  }
+  return new THREE.Vector3(0, 0, 0);
+}
+
 export function buildConduit(points, opts = {}) {
-  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+  const safePts =
+    Array.isArray(points) && points.length >= 2
+      ? points.map((p) => toVec3(p))
+      : [new THREE.Vector3(-2, 0.5, 0), new THREE.Vector3(2, 0.5, 0)];
+  const curve = new THREE.CatmullRomCurve3(safePts);
   const grp = new THREE.Group();
   const tube = new THREE.Mesh(
     new THREE.TubeGeometry(curve, 44, opts.radius ?? 0.16, 14, false),
@@ -765,10 +786,11 @@ export function buildDocumentStack(opts = {}) {
 }
 
 export function project3D(vec3, camera, width = 1080, height = 1920) {
-  const v = vec3.clone().project(camera);
+  if (!camera) return { x: width / 2, y: height / 2, visible: false };
+  const v = toVec3(vec3).project(camera);
   return {
     x: (v.x * 0.5 + 0.5) * width,
     y: (-v.y * 0.5 + 0.5) * height,
-    visible: v.z > -1 && v.z < 1,
+    visible: Number.isFinite(v.x) && Number.isFinite(v.y) && v.z > -1 && v.z < 1,
   };
 }
