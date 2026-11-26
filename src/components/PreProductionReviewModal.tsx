@@ -125,8 +125,8 @@ export default function PreProductionReviewModal({
   );
   const [isPlanningBeats, setIsPlanningBeats] = useState(false);
   const [mediumChoice, setMediumChoice] = useState<
-    "hyperframe" | "auto" | "3d_diorama" | "2d_freeform"
-  >("hyperframe");
+    "interactive_editorial" | "hyperframe" | "auto" | "3d_diorama" | "2d_freeform"
+  >("interactive_editorial");
 
   const resolvedMedium = resolveAutoRenderMedium({
     preference: mediumChoice,
@@ -326,7 +326,7 @@ export default function PreProductionReviewModal({
   }
 
   async function handleConfirmGenerateVideo(
-    overrideMedium?: "hyperframe" | "2d_freeform" | "3d_diorama"
+    overrideMedium?: "interactive_editorial" | "hyperframe" | "2d_freeform" | "3d_diorama"
   ) {
     if (isGeneratingVideo || !fullScript.trim()) return;
     const myRunId = ++genRunIdRef.current;
@@ -451,13 +451,22 @@ export default function PreProductionReviewModal({
       const targetMedium = overrideMedium ?? resolvedMedium;
 
       let rawProject: SynkcutProject;
-      if (targetMedium === "hyperframe" && draft.visualMode !== "hybrid") {
+      if (
+        (targetMedium === "interactive_editorial" || targetMedium === "hyperframe") &&
+        draft.visualMode !== "hybrid"
+      ) {
         attempted3d = true;
-        setProgressText("Sedang merancang animasi 3D & tata letak video...");
+        const isEditorial = targetMedium === "interactive_editorial";
+        setProgressText(
+          isEditorial
+            ? "Sedang merancang kartu UI interaktif & animasi maskot..."
+            : "Sedang merancang animasi 3D & tata letak video..."
+        );
         rawProject = await aiGenerateHyperframeVideo({
-          projectTitle: projectTitle.trim() || "HyperFrames Video",
+          projectTitle: projectTitle.trim() || "Video Baru",
           format: draft.format,
           userPrompt: draft.userPrompt ?? null,
+          visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
           beats: activeBeats,
           words: activeAudio.words,
           customDesign,
@@ -828,8 +837,8 @@ export default function PreProductionReviewModal({
                     }}
                   >
                     {[
+                      { id: "interactive_editorial" as const, label: "Editorial Interaktif" },
                       { id: "hyperframe" as const, label: "Sinematik 3D + Teks" },
-                      { id: "auto" as const, label: "Pilihkan Otomatis" },
                       { id: "3d_diorama" as const, label: "Animasi 3D" },
                       { id: "2d_freeform" as const, label: "Animasi 2D" },
                     ].map((opt) => {
@@ -879,19 +888,23 @@ export default function PreProductionReviewModal({
                     className="rounded-full px-2 py-0.5 font-semibold"
                     style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
                   >
-                    {resolvedMedium === "hyperframe"
-                      ? "Aktif: Sinematik 3D + Teks Editorial"
-                      : resolvedMedium === "3d_diorama"
-                        ? "Aktif: Animasi 3D"
-                        : "Aktif: Animasi 2D"}
+                    {resolvedMedium === "interactive_editorial"
+                      ? "Aktif: Editorial Interaktif (Kartu UI + Maskot Kodi)"
+                      : resolvedMedium === "hyperframe"
+                        ? "Aktif: Sinematik 3D + Teks Editorial"
+                        : resolvedMedium === "3d_diorama"
+                          ? "Aktif: Animasi 3D"
+                          : "Aktif: Animasi 2D"}
                   </span>
                   <span>
-                    {resolvedMedium === "hyperframe"
-                      ? "Animasi 3D + tata letak bersih · teks berjalan sinkron · musik & efek suara otomatis"
-                      : aiMediumReason ||
-                        (resolvedMedium === "3d_diorama"
-                          ? "Animasi 3D kustom sesuai topik · kamera halus · musik & efek suara otomatis"
-                          : "Animasi 2D kustom tiap bagian · warna & huruf sesuai tema · musik & efek suara otomatis")}
+                    {resolvedMedium === "interactive_editorial"
+                      ? "Kartu UI interaktif, kursor klik animasi, transisi tirai halus & maskot Kodi"
+                      : resolvedMedium === "hyperframe"
+                        ? "Animasi 3D + tata letak bersih · teks berjalan sinkron · musik & efek suara otomatis"
+                        : aiMediumReason ||
+                          (resolvedMedium === "3d_diorama"
+                            ? "Animasi 3D kustom sesuai topik · kamera halus · musik & efek suara otomatis"
+                            : "Animasi 2D kustom tiap bagian · warna & huruf sesuai tema · musik & efek suara otomatis")}
                   </span>
                 </div>
                 {activeDesign && (

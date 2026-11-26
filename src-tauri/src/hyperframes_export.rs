@@ -82,6 +82,11 @@ async fn ensure_preview_server() -> Result<&'static PreviewServerState, String> 
                         "application/javascript; charset=utf-8",
                         VENDOR_S3_KIT_JS.to_vec(),
                     ),
+                    "/vendor/editorial-kit.js" | "/preview/vendor/editorial-kit.js" => (
+                        "200 OK",
+                        "application/javascript; charset=utf-8",
+                        VENDOR_EDITORIAL_KIT_JS.to_vec(),
+                    ),
                     p if p.starts_with("/preview/") && p.ends_with(".html") => {
                         let id = p.trim_start_matches("/preview/").trim_end_matches(".html");
                         let found = pages_ref
@@ -138,6 +143,7 @@ const VENDOR_GSAP_JS: &[u8] = include_bytes!("../../public/vendor/gsap.min.js");
 const VENDOR_THREE_MODULE_JS: &[u8] = include_bytes!("../../public/vendor/three.module.js");
 const VENDOR_THREE_CORE_JS: &[u8] = include_bytes!("../../public/vendor/three.core.js");
 const VENDOR_S3_KIT_JS: &[u8] = include_bytes!("../../public/vendor/s3-kit.js");
+const VENDOR_EDITORIAL_KIT_JS: &[u8] = include_bytes!("../../public/vendor/editorial-kit.js");
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -249,6 +255,7 @@ async fn start_memory_http_server(html: String) -> Result<(u16, tokio::task::Joi
                     "/vendor/three.module.js" => ("200 OK", "application/javascript; charset=utf-8", VENDOR_THREE_MODULE_JS),
                     "/vendor/three.core.js" => ("200 OK", "application/javascript; charset=utf-8", VENDOR_THREE_CORE_JS),
                     "/vendor/s3-kit.js" => ("200 OK", "application/javascript; charset=utf-8", VENDOR_S3_KIT_JS),
+                    "/vendor/editorial-kit.js" => ("200 OK", "application/javascript; charset=utf-8", VENDOR_EDITORIAL_KIT_JS),
                     _ => ("404 Not Found", "text/plain", b"Not Found"),
                 };
 

@@ -1276,6 +1276,7 @@ export async function aiGenerateHyperframeVideo(req: {
   projectTitle: string;
   format: string;
   userPrompt?: string | null;
+  visualStyle?: "cinematic_3d" | "interactive_editorial";
   beats: StoryboardBeat[];
   words: WordTimestamp[];
   customDesign?: CustomDesignDirection | null;
@@ -1379,11 +1380,18 @@ export async function exportHyperframeMp4(params: {
  * Priority: explicit user switch > attached reference medium > AI Storyboard Director decision > explicit "3d/diorama" request > 2d_freeform.
  */
 export function resolveAutoRenderMedium(params: {
-  preference: "hyperframe" | "auto" | "3d_diorama" | "2d_freeform" | "footage_montage";
+  preference:
+    | "interactive_editorial"
+    | "hyperframe"
+    | "auto"
+    | "3d_diorama"
+    | "2d_freeform"
+    | "footage_montage";
   styleRef?: StyleReferenceResult | null;
-  aiRecommendedMedium?: "hyperframe" | "2d_freeform" | "3d_diorama" | null;
+  aiRecommendedMedium?: "interactive_editorial" | "hyperframe" | "2d_freeform" | "3d_diorama" | null;
   topicOrScript: string;
-}): "hyperframe" | "3d_diorama" | "2d_freeform" {
+}): "interactive_editorial" | "hyperframe" | "3d_diorama" | "2d_freeform" {
+  if (params.preference === "interactive_editorial") return "interactive_editorial";
   if (params.preference === "hyperframe") return "hyperframe";
   if (params.preference === "3d_diorama") return "3d_diorama";
   if (params.preference === "2d_freeform") return "2d_freeform";

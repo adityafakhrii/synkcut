@@ -150,8 +150,8 @@ export default function WizardView({
     initialFormat === "education" ? "motion" : "hybrid"
   );
   const [mediumChoice, setMediumChoice] = useState<
-    "hyperframe" | "auto" | "3d_diorama" | "2d_freeform"
-  >("hyperframe");
+    "interactive_editorial" | "hyperframe" | "auto" | "3d_diorama" | "2d_freeform"
+  >("interactive_editorial");
   const [showRefPanel, setShowRefPanel] = useState(false);
   const [styleRefResult, setStyleRefResult] = useState<StyleReferenceResult | null>(null);
   const [scriptInputMode, setScriptInputMode] = useState<"structured" | "raw">("structured");
@@ -482,7 +482,7 @@ export default function WizardView({
   }
 
   async function handleAssembleProject(
-    overrideMedium?: "hyperframe" | "2d_freeform" | "3d_diorama"
+    overrideMedium?: "interactive_editorial" | "hyperframe" | "2d_freeform" | "3d_diorama"
   ) {
     setAssembleError(null);
     setFailedOn3d(false);
@@ -654,15 +654,21 @@ export default function WizardView({
 
         let rawProj: SynkcutProject;
         if (
-          effectiveMedium === "hyperframe" &&
+          (effectiveMedium === "interactive_editorial" || effectiveMedium === "hyperframe") &&
           (visualMode === "motion" || footageClips.length === 0)
         ) {
           attempted3d = true;
-          setAssembleStatus("Sedang merancang animasi 3D & tata letak video...");
+          const isEditorial = effectiveMedium === "interactive_editorial";
+          setAssembleStatus(
+            isEditorial
+              ? "Sedang merancang kartu UI interaktif & animasi maskot..."
+              : "Sedang merancang animasi 3D & tata letak video..."
+          );
           rawProj = await aiGenerateHyperframeVideo({
-            projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "HyperFrames Video",
+            projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "Video Baru",
             format,
             userPrompt: topic.trim() || null,
+            visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
             beats: syncedBeats,
             words: finalAudio?.words ?? [],
             customDesign: effectiveCustomDesign,
@@ -1701,8 +1707,8 @@ export default function WizardView({
                         }}
                       >
                         {[
+                          { id: "interactive_editorial" as const, label: "Editorial Interaktif", Icon: Sparkles },
                           { id: "hyperframe" as const, label: "Sinematik 3D + Teks", Icon: Layers },
-                          { id: "auto" as const, label: "Pilihkan Otomatis", Icon: Sparkles },
                           { id: "3d_diorama" as const, label: "Animasi 3D", Icon: Box },
                           { id: "2d_freeform" as const, label: "Animasi 2D", Icon: Shapes },
                         ].map((opt) => {
@@ -1742,11 +1748,13 @@ export default function WizardView({
                       <span className="text-right font-semibold">
                         {visualMode === "footage"
                           ? `Potong Otomatis ${footageClips.length} Klip Video`
-                          : resolvedMedium === "hyperframe"
-                            ? "Sinematik 3D + Teks Editorial"
-                            : resolvedMedium === "3d_diorama"
-                              ? "Animasi 3D & Karakter"
-                              : "Animasi 2D Kustom"}
+                          : resolvedMedium === "interactive_editorial"
+                            ? "Editorial Interaktif (Kartu UI + Maskot Kodi)"
+                            : resolvedMedium === "hyperframe"
+                              ? "Sinematik 3D + Teks Editorial"
+                              : resolvedMedium === "3d_diorama"
+                                ? "Animasi 3D & Karakter"
+                                : "Animasi 2D Kustom"}
                       </span>
                     </div>
                     <div className="flex items-start justify-between gap-2">
@@ -1985,11 +1993,13 @@ export default function WizardView({
                   <div className="font-mono-num text-[11px]" style={{ color: "var(--text-secondary)" }}>
                     {visualMode === "footage"
                       ? `Klip Video (${footageClips.length} klip)`
-                      : resolvedMedium === "hyperframe"
-                        ? "Sinematik 3D + Teks"
-                        : resolvedMedium === "3d_diorama"
-                          ? "Animasi 3D"
-                          : "Animasi 2D"}
+                      : resolvedMedium === "interactive_editorial"
+                        ? "Editorial Interaktif"
+                        : resolvedMedium === "hyperframe"
+                          ? "Sinematik 3D + Teks"
+                          : resolvedMedium === "3d_diorama"
+                            ? "Animasi 3D"
+                            : "Animasi 2D"}
                     {" · "}
                     {audioResult
                       ? `Suara tersinkron (${formatSec(audioResult.durationMs)})`

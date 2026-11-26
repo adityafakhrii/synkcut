@@ -72,6 +72,77 @@ DETERMINISTIC SEEK CONTRACT (MANDATORY):
 - Call `window.render(0.5);` once at the end of the module script.
 - NEVER use `requestAnimationFrame`, `setInterval`, `setTimeout`, `fetch`, `XMLHttpRequest`, or `localStorage`."#;
 
+const INTERACTIVE_EDITORIAL_SDK_REFERENCE: &str = r#"=== SYNKCUT v3.2 INTERACTIVE EDITORIAL UI + KODI ENGINE CONTRACT ===
+Write ONE complete, self-contained 1080x1920 HTML5 document (`<!DOCTYPE html>...</html>`) powered by local offline `./vendor/editorial-kit.js`.
+DO NOT rewrite Kodi, halftone shadows, Figma cursors, diagonal/portal transitions, or kinetic captions from scratch — import them from `./vendor/editorial-kit.js`!
+
+EXACT HTML SKELETON (MANDATORY):
+```html
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1080, height=1920, initial-scale=1" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: #E2E3DF; color: #141413; font-family: 'Segoe UI Variable Display','Bahnschrift','Helvetica Neue',sans-serif; -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+  canvas#viz { position: absolute; inset: 0; width: 1080px; height: 1920px; display: block; }
+  .top-meta { position: absolute; top: 108px; left: 112px; right: 112px; display: flex; flex-direction: column; gap: 14px; pointer-events: none; z-index: 10; }
+  .meta-bar { width: 100%; height: 4px; background: rgba(128,128,120,0.22); border-radius: 99px; overflow: hidden; }
+  .meta-bar-fill { height: 100%; width: 0%; background: #EE4E1B; border-radius: 99px; }
+  .meta-row { display: flex; align-items: center; justify-content: space-between; font-family: 'Cascadia Mono','Consolas',monospace; font-size: 21px; font-weight: 600; letter-spacing: 0.03em; }
+  .meta-left { opacity: 0.68; }
+  .meta-right { font-weight: 800; letter-spacing: 0.06em; }
+  .meta-accent { color: #EE4E1B; }
+  .kinetic-caption { position: absolute; top: 236px; left: 112px; right: 96px; min-height: 180px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px 22px; pointer-events: none; z-index: 10; }
+  .kw { display: inline-block; font-size: 66px; font-weight: 650; letter-spacing: -0.032em; line-height: 1.14; transform-origin: center bottom; }
+  .kw.serif { font-family: 'Georgia','Times New Roman',serif; font-style: italic; font-weight: 400; letter-spacing: -0.01em; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="viz" width="1080" height="1920"></canvas>
+  <div class="top-meta" id="topMeta">
+    <div class="meta-bar"><div class="meta-bar-fill" id="metaBarFill"></div></div>
+    <div class="meta-row"><div class="meta-left" id="metaLeft"></div><div class="meta-right" id="metaRight"></div></div>
+  </div>
+  <div class="kinetic-caption" id="kineticCaption"></div>
+</div>
+<script type="module">
+import {
+  W, H, T, clamp, lerp, invLerp, easeOutCubic, easeInOutCubic, easeOutBack, springPop, createEditorialStage
+} from './vendor/editorial-kit.js';
+
+const TRANSCRIPT = /*TRANSCRIPT*/null || window.__SYNKCUT_TRANSCRIPT__ || { totalDurationSec: 30, beats: [], words: [] };
+const stage = createEditorialStage();
+const { ctx, drawCard, drawHalftoneShadow, drawLabel, drawTiltedStamp, drawInteractiveCursor, drawBurstParticles } = stage;
+
+// Write 5 rich interactive Neo-Brutalist UI scenes (`drawBeat0`..`drawBeat4`) in safe middle stage y = 450..1380!
+// EVERY `drawBeatN(lt, dur)` MUST:
+// 1. Have continuous interactive motion every 1.5-2.5s (springPop cards, animated meters/bars/odometers, 3D card flips, typing text, clickable buttons with squash press, tilted stamps with micro camera shake, burst particles).
+// 2. Animate `drawInteractiveCursor(curX, curY, clickAge, '@label')` smoothly with `easeInOutCubic` clicking a real UI button/card.
+// 3. Return `{ x: curX, y: curY }` so Kodi's LED visor eyes automatically track the cursor!
+// 4. Keep ALL cards/text cleanly inside x: 76..1004, y: 450..1360 so NOTHING overlaps the top kinetic caption (y: 236..410) or bottom Kodi/folder badge (y: 1410..1880)!
+
+stage.mountEditorialRender({
+  transcript: TRANSCRIPT,
+  serifWords: [/* 12-18 emotional Indonesian keywords from the script */],
+  badge: { handle: '@synkcut', title: 'SHORT TOPIC', subtitle: 'TECH • INSIGHT' },
+  chapters: [
+    { mode: 'stone',  left: '// 01 — ...', right: 'FASE <span class="meta-accent">1</span>/5', pose: 'point',    fn: drawBeat0 },
+    { mode: 'dark',   left: '// 02 — ...', right: 'FASE <span class="meta-accent">2</span>/5', pose: 'shocked',  fn: drawBeat1 },
+    { mode: 'dark',   left: '// 03 — ...', right: 'FASE <span class="meta-accent">3</span>/5', pose: 'think',    thinkText: 'kok bisa?', fn: drawBeat2 },
+    { mode: 'stone',  left: '// 04 — ...', right: 'FASE <span class="meta-accent">4</span>/5', pose: 'thumbsup', fn: drawBeat3 },
+    { mode: 'orange', left: '// 05 — ...', right: 'KOMEN <span style="color:#FFFFFF">PENDAPAT</span>', pose: 'happy', fn: drawBeat4 },
+  ]
+});
+</script>
+</body>
+</html>
+```
+NEVER use `requestAnimationFrame`, `setInterval`, `setTimeout`, `fetch`, or external CDNs."#;
+
 const HYPERFRAME_SKILL_IDS: &[&str] = &[
     "hyperframes-engine",
     "threejs-skills-r187",
@@ -88,6 +159,8 @@ pub struct GenerateHyperframeRequest {
     pub format: String,
     #[serde(default)]
     pub user_prompt: Option<String>,
+    #[serde(default)]
+    pub visual_style: Option<String>,
     pub beats: Vec<StoryboardBeat>,
     #[serde(default)]
     pub words: Vec<WordTimestamp>,
@@ -269,9 +342,14 @@ pub async fn ai_generate_hyperframe_video(
     }
 
     let resolved = byok::resolve_active_provider(&app)?;
+    let is_interactive_editorial = req.visual_style.as_deref() == Some("interactive_editorial");
     let _ = app.emit(
         "generation-progress",
-        "Sedang merancang animasi 3D & tata letak video...",
+        if is_interactive_editorial {
+            "Sedang merancang kartu UI interaktif & animasi maskot..."
+        } else {
+            "Sedang merancang animasi 3D & tata letak video..."
+        },
     );
 
     // Lock beats & words 100% to actual voiceover file duration on disk!
@@ -359,24 +437,44 @@ pub async fn ai_generate_hyperframe_video(
             "Design DNA Default (jika user tidak meminta gelap): Cool Architectural Mineral Mist (#EAEEF2 -> #DCE3EB), Ink #11161D, Aksen Fisik #0B63A6 & #C2411D, font Newsreader + DM Sans + JetBrains Mono.\n".to_string()
         });
 
-    let system_prompt = format!(
-        "Kamu adalah Creative Technologist & Award-Winning Motion Director di Synkcut v3.0 (HyperFrames + Three.js + GSAP 3 + SVG + Impeccable).\n\
-        Tugasmu menulis SATU dokumen HTML5 1080x1920 yang utuh, bersih, anti-AI-slop, dengan dunia 3D miniatur arsitektural (S3 Kit / Three.js r187) + animasi kamera & editorial GSAP 3 + anotasi SVG hairline + subtitle karaoke sinkron kata.\n\
-        ATURAN WAJIB:\n\
-        1. Patuhi 100% tema/warna yang diminta di Prompt Asli User! Jika user minta gelap, pakai Dark Architectural Slate (`#0E131B`, `isDark: true`) dengan elevasi bersih TANPA neon glow murahan. Jika user tidak minta gelap, pakai palet material terang arsitektural (`#EAEEF2` Mineral Mist atau sesuai topik) yang kontras & lega!\n\
-        2. Setiap Act WAJIB punya komposisi editorial BERBEDA (misal: Act 0 cover asimetris + 3D hero; Act 1 judul kiri + angka tabular raksasa kanan + rail bawah; Act 2 maquette 3D penuh + 2 kolom catatan ringan; Act 3 objek 3D utama + tabel perbandingan Swiss 1 aksen; Act 4 panorama wide semua miniatur + penutup tenang).\n\
-        3. ZERO AI SLOP: DILARANG membuat eyebrow/kicker pill di atas judul, DILARANG neon `box-shadow: 0 0 ...`, DILARANG emoji di layar UI, DILARANG sudut siku HUD sci-fi, DILARANG font Inter / Plus Jakarta Sans / Space Grotesk.\n\
-        4. WAJIB membaca `const TRANSCRIPT = /*TRANSCRIPT*/null || window.__SYNKCUT_TRANSCRIPT__;` dan mendefinisikan `window.render = function(t) {{ ... }}` yang deterministik + `window.__timelines = {{ main: masterTl }}`.\n\
-        5. Pastikan teks judul (`font-size: 62px..70px`), objek 3D (jarak kamera `camZ: 15..20`), panel bawah (`top: 1320px..1410px`), dan subtitle (`bottom: 196px`) TIDAK PERNAH saling bertumpuk!\n\
-        6. Balas HANYA JSON valid persis seperti ini:\n\
-        {{\n\
-          \"worldTheme\": \"Nama dunia material 2-4 kata (misal: Architectural Mineral Mist)\",\n\
-          \"summary\": \"Ringkasan 1 kalimat Bahasa Indonesia tentang komposisi visual 3D+2D ini\",\n\
-          \"html\": \"<!DOCTYPE html>...dokumen HTML lengkap...</html>\"\n\
-        }}\n\n\
-        {HYPERFRAMES_S3_SDK_REFERENCE}\n\n\
-        {skills_rules}"
-    );
+    let system_prompt = if is_interactive_editorial {
+        format!(
+            "Kamu adalah Interactive Motion Designer kelas dunia di Synkcut v3.2 (gaya Neo-Brutalist Editorial UI + Maskot Kodi).\n\
+            Tugasmu menulis SATU dokumen HTML5 1080x1920 utuh yang memakai `./vendor/editorial-kit.js` dengan 5 babak interaktif yang HIDUP, playful, dan tajam sesuai topik user!\n\
+            ATURAN WAJIB:\n\
+            1. Ikuti persis pola 5 babak (`stone` -> `dark` -> `dark` -> `stone` -> `orange`) dengan pose Kodi (`point` -> `shocked` -> `think` -> `thumbsup` -> `happy`).\n\
+            2. Setiap babak `drawBeat0`..`drawBeat4` WAJIB berisi UI kartu Neo-Brutalist (`drawCard` + `halftone` shadow), kursor Figma (`drawInteractiveCursor`) yang bergerak mulus dan mengklik tombol/elemen dengan efek ripple & squash, stempel miring (`drawTiltedStamp`), angka odometer/grafik/progress bar/kartu flip hidup, dan return `{{ x: curX, y: curY }}` agar mata Kodi otomatis melirik!\n\
+            3. Babak 4 (`orange` CTA) wajib berupa kartu komentar / diskusi interaktif dengan kursor yang mengetik & menekan tombol `[Kirim]`.\n\
+            4. Area aman panggung tengah: x = 76..1004, y = 450..1360. JANGAN pernah menabrak caption atas (y: 236..410) atau Kodi/folder bawah (y: 1410..1880).\n\
+            5. Pilih 12–18 kata kunci emosional dari narasi Bahasa Indonesia ke dalam `serifWords` agar tampil *italic serif* berwarna aksen.\n\
+            6. Balas HANYA JSON valid persis seperti ini:\n\
+            {{\n\
+              \"worldTheme\": \"Editorial Interaktif (Neo-Brutalist UI)\",\n\
+              \"summary\": \"Ringkasan 1 kalimat Bahasa Indonesia tentang 5 babak UI interaktif ini\",\n\
+              \"html\": \"<!doctype html>...dokumen HTML lengkap...</html>\"\n\
+            }}\n\n\
+            {INTERACTIVE_EDITORIAL_SDK_REFERENCE}"
+        )
+    } else {
+        format!(
+            "Kamu adalah Creative Technologist & Award-Winning Motion Director di Synkcut v3.2 (HyperFrames + Three.js + GSAP 3 + SVG + Impeccable).\n\
+            Tugasmu menulis SATU dokumen HTML5 1080x1920 yang utuh, bersih, anti-AI-slop, dengan dunia 3D miniatur arsitektural (S3 Kit / Three.js r187) + animasi kamera & editorial GSAP 3 + anotasi SVG hairline + subtitle karaoke sinkron kata.\n\
+            ATURAN WAJIB:\n\
+            1. Patuhi 100% tema/warna yang diminta di Prompt Asli User! Jika user minta gelap, pakai Dark Architectural Slate (`#0E131B`, `isDark: true`) dengan elevasi bersih TANPA neon glow murahan. Jika user tidak minta gelap, pakai palet material terang arsitektural (`#EAEEF2` Mineral Mist atau sesuai topik) yang kontras & lega!\n\
+            2. Setiap Act WAJIB punya komposisi editorial BERBEDA (misal: Act 0 cover asimetris + 3D hero; Act 1 judul kiri + angka tabular raksasa kanan + rail bawah; Act 2 maquette 3D penuh + 2 kolom catatan ringan; Act 3 objek 3D utama + tabel perbandingan Swiss 1 aksen; Act 4 panorama wide semua miniatur + penutup tenang).\n\
+            3. ZERO AI SLOP: DILARANG membuat eyebrow/kicker pill di atas judul, DILARANG neon `box-shadow: 0 0 ...`, DILARANG emoji di layar UI, DILARANG sudut siku HUD sci-fi, DILARANG font Inter / Plus Jakarta Sans / Space Grotesk.\n\
+            4. WAJIB membaca `const TRANSCRIPT = /*TRANSCRIPT*/null || window.__SYNKCUT_TRANSCRIPT__;` dan mendefinisikan `window.render = function(t) {{ ... }}` yang deterministik + `window.__timelines = {{ main: masterTl }}`.\n\
+            5. Pastikan teks judul (`font-size: 62px..70px`), objek 3D (jarak kamera `camZ: 15..20`), panel bawah (`top: 1320px..1410px`), dan subtitle (`bottom: 196px`) TIDAK PERNAH saling bertumpuk!\n\
+            6. Balas HANYA JSON valid persis seperti ini:\n\
+            {{\n\
+              \"worldTheme\": \"Nama dunia material 2-4 kata (misal: Architectural Mineral Mist)\",\n\
+              \"summary\": \"Ringkasan 1 kalimat Bahasa Indonesia tentang komposisi visual 3D+2D ini\",\n\
+              \"html\": \"<!DOCTYPE html>...dokumen HTML lengkap...</html>\"\n\
+            }}\n\n\
+            {HYPERFRAMES_S3_SDK_REFERENCE}\n\n\
+            {skills_rules}"
+        )
+    };
 
     let user_prompt = format!(
         "Proyek: \"{}\" (format: {}, total durasi audio: {:.2} detik)\n\
@@ -473,18 +571,28 @@ pub async fn ai_generate_hyperframe_video(
             .await
     {
         if !keyframes.is_empty() {
-            let critic_sys = format!(
-                "Kamu adalah Art Director & Impeccable Visual Critic di Synkcut v3.1.\n\
-                Tugasmu melihat 3 screenshot ASLI hasil render HTML HyperFrames (awal, tengah, akhir) dan memoles kode HTML-nya agar benar-benar sekelas studio editorial Apple / NYT / Vox!\n\
-                AUDIT KETAT 5 HAL WAJIB:\n\
-                1. KONTRAS SUBTITLE & TEKS: Jika subtitle berwarna putih/pudar di atas background terang (atau teks kurang terbaca), WAJIB ubah ke `color: var(--ink)` (`#11161D` pada tema terang, `#F1F5F9` pada tema gelap), `font-size: 40px; font-weight: 700`.\n\
-                2. SKALA TIPOGRAFI MOBILE: Pastikan `h1` 64–70px, deck 28–30px, catatan/tabel bawah 24–26px. DILARANG teks mikro `14px–18px` yang susah dibaca di HP!\n\
-                3. KUALITAS 3D MAQUETTE: Jika objek 3D terlihat seperti papan hijau flat / kotak abu-abu polos / terlalu kecil / tidak berubah antar Act, WAJIB ganti dengan `S3.buildPlinth` + objek skulptural dari `S3` Kit (`buildNeuralLattice`, `buildTokenBlocks`, `buildScaleBalance`, `buildGlassLens`, `buildDocumentStack`, `buildSmartphone`, `buildServerRack`, `buildGpuModule`, `buildCoolingTower`, `buildGlassBottle`, `buildGlobe`, `buildConduit`, `buildBarMonolith`) di X gallery rail berbeda per Act dengan kamera `camZ: 12.5..16.5` yang megah!\n\
-                4. TATA LETAK & RUANG KOSONG: Tidak boleh ada teks/SVG menumpuk objek 3D atau area kosong hampa besar di bawah. Isi band bawah (`top: 1290px..1510px`) dengan catatan editorial / data rail yang rapi.\n\
-                5. PERTAHANKAN `/*TRANSCRIPT*/null`, `./vendor/gsap.min.js`, `./vendor/s3-kit.js`, `window.render(t)`, dan 0% AI slop.\n\
-                Balas HANYA JSON: {{\"needsPolish\": true|false, \"critique\": \"1 kalimat temuan\", \"html\": \"<!DOCTYPE html>...HTML lengkap yang sudah dipoles (isi hanya jika needsPolish=true)...</html>\"}}\n\n\
-                {HYPERFRAMES_S3_SDK_REFERENCE}"
-            );
+            let critic_sys = if is_interactive_editorial {
+                format!(
+                    "Kamu adalah Interactive Motion Critic di Synkcut v3.2.\n\
+                    Inspeksi 3 screenshot asli video Editorial Interaktif (Neo-Brutalist UI + Maskot Kodi) dan poles HTML-nya jika ada: (1) teks/kartu bertabrakan dengan caption atas (y:236..410) atau Kodi/folder bawah (y:1410..1880), (2) kartu UI terlalu kosong/statis, atau (3) kontras teks kurang jelas.\n\
+                    PERTAHANKAN `./vendor/editorial-kit.js`, `/*TRANSCRIPT*/null`, dan `stage.mountEditorialRender(...)`.\n\
+                    Balas HANYA JSON: {{\"needsPolish\": true|false, \"critique\": \"1 kalimat temuan\", \"html\": \"<!doctype html>...</html>\"}}\n\n\
+                    {INTERACTIVE_EDITORIAL_SDK_REFERENCE}"
+                )
+            } else {
+                format!(
+                    "Kamu adalah Art Director & Impeccable Visual Critic di Synkcut v3.2.\n\
+                    Tugasmu melihat 3 screenshot ASLI hasil render HTML HyperFrames (awal, tengah, akhir) dan memoles kode HTML-nya agar benar-benar sekelas studio editorial Apple / NYT / Vox!\n\
+                    AUDIT KETAT 5 HAL WAJIB:\n\
+                    1. KONTRAS SUBTITLE & TEKS: Jika subtitle berwarna putih/pudar di atas background terang (atau teks kurang terbaca), WAJIB ubah ke `color: var(--ink)` (`#11161D` pada tema terang, `#F1F5F9` pada tema gelap), `font-size: 40px; font-weight: 700`.\n\
+                    2. SKALA TIPOGRAFI MOBILE: Pastikan `h1` 64–70px, deck 28–30px, catatan/tabel bawah 24–26px. DILARANG teks mikro `14px–18px` yang susah dibaca di HP!\n\
+                    3. KUALITAS 3D MAQUETTE: Jika objek 3D terlihat seperti papan hijau flat / kotak abu-abu polos / terlalu kecil / tidak berubah antar Act, WAJIB ganti dengan `S3.buildPlinth` + objek skulptural dari `S3` Kit (`buildNeuralLattice`, `buildTokenBlocks`, `buildScaleBalance`, `buildGlassLens`, `buildDocumentStack`, `buildSmartphone`, `buildServerRack`, `buildGpuModule`, `buildCoolingTower`, `buildGlassBottle`, `buildGlobe`, `buildConduit`, `buildBarMonolith`) di X gallery rail berbeda per Act dengan kamera `camZ: 12.5..16.5` yang megah!\n\
+                    4. TATA LETAK & RUANG KOSONG: Tidak boleh ada teks/SVG menumpuk objek 3D atau area kosong hampa besar di bawah. Isi band bawah (`top: 1290px..1510px`) dengan catatan editorial / data rail yang rapi.\n\
+                    5. PERTAHANKAN `/*TRANSCRIPT*/null`, `./vendor/gsap.min.js`, `./vendor/s3-kit.js`, `window.render(t)`, dan 0% AI slop.\n\
+                    Balas HANYA JSON: {{\"needsPolish\": true|false, \"critique\": \"1 kalimat temuan\", \"html\": \"<!DOCTYPE html>...HTML lengkap yang sudah dipoles (isi hanya jika needsPolish=true)...</html>\"}}\n\n\
+                    {HYPERFRAMES_S3_SDK_REFERENCE}"
+                )
+            };
             let critic_user = format!(
                 "Proyek: \"{}\" (Tema: {})\n\
                 3 gambar terlampir adalah hasil render asli di detik {:.1}s, {:.1}s, dan {:.1}s.\n\
@@ -501,7 +609,11 @@ pub async fn ai_generate_hyperframe_video(
             {
                 let needs = cval["needsPolish"].as_bool().unwrap_or(false);
                 if let Some(better_html) = cval["html"].as_str() {
-                    if needs && better_html.trim().len() >= 400 && better_html.contains("window.render") {
+                    if needs
+                        && better_html.trim().len() >= 400
+                        && (better_html.contains("window.render")
+                            || better_html.contains("mountEditorialRender"))
+                    {
                         let (re_polished, re_fixes) = lint_and_polish_hyperframe_html(better_html);
                         polished_html = re_polished;
                         lint_fixes.extend(re_fixes);
