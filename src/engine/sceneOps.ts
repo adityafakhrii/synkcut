@@ -708,6 +708,14 @@ export function normalizeProject(
         secondaryPath,
         trimStartMs: Math.max(0, Math.round(asNum(rawMedia.trimStartMs, origMatch?.media?.trimStartMs ?? 0))),
         fit: rawMedia.fit === "contain" ? "contain" : "cover",
+        keepAudio:
+          typeof rawMedia.keepAudio === "boolean"
+            ? rawMedia.keepAudio
+            : origMatch?.media?.keepAudio ?? false,
+        audioVolume: Math.max(
+          0,
+          Math.min(1, asNum(rawMedia.audioVolume, origMatch?.media?.audioVolume ?? 0.35))
+        ),
       },
       motion: {
         preset: pickEnum(

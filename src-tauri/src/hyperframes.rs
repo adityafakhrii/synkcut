@@ -161,6 +161,10 @@ pub struct GenerateHyperframeRequest {
     pub user_prompt: Option<String>,
     #[serde(default)]
     pub visual_style: Option<String>,
+    #[serde(default)]
+    pub visual_mode: Option<String>,
+    #[serde(default)]
+    pub footage: Vec<crate::ai::FootageInputItem>,
     pub beats: Vec<StoryboardBeat>,
     #[serde(default)]
     pub words: Vec<WordTimestamp>,
@@ -629,6 +633,22 @@ pub async fn ai_generate_hyperframe_video(
 
     let now = Utc::now().to_rfc3339();
     let proj_id = format!("proj_{}", Utc::now().timestamp_millis());
+    let is_hybrid = req.visual_mode.as_deref() == Some("hybrid") && !req.footage.is_empty();
+
+    let mut clip_cursor_ms: Vec<u64> = vec![0; req.footage.len()];
+    let mut footage_cursor: usize = 0;
+
+    let footage_library_json: Vec<Value> = req
+        .footage
+        .iter()
+        .map(|c| {
+            json!({
+                "path": c.path,
+                "fileName": c.file_name,
+                "durationMs": c.duration_ms
+            })
+        })
+        .collect();
 
     let scenes_json: Vec<Value> = synced_beats
         .iter()
@@ -643,26 +663,89 @@ pub async fn ai_generate_hyperframe_video(
             } else {
                 Vec::new()
             };
-            json!({
-                "id": beat.id,
-                "role": beat.role,
-                "startMs": beat.start_ms,
-                "endMs": beat.end_ms,
-                "text": beat.text,
-                "visualSource": "motion",
-                "aiMotion": {
-                    "engine": "hyperframe",
-                    "theme": "paper",
-                    "title": beat.title,
-                    "subtitle": world_theme,
-                    "takeaway": format!("Act {}", (idx * act_count) / synced_beats.len().max(1) + 1)
-                },
-                "media": { "path": null, "secondaryPath": null, "trimStartMs": 0, "fit": "cover" },
-                "motion": { "preset": "static_clean", "intensity": 0.2 },
-                "transitionIn": { "preset": "hard_cut", "durationMs": 0 },
-                "sfx": sfx_arr,
-                "overlays": []
-            })
+
+            // In Hybrid mode, cleanly interleave raw camera A-Roll/B-Roll clips with Motion scenes!
+            // Keep Hook (0) and CTA (last) punchy with Motion unless user has >=2 clips (then 0=A-Roll, odd=Motion, even=B-Roll!)
+            let is_last = idx + 1 == synced_beats.len();
+            let use_footage_here = is_hybrid
+                && !is_last
+                && ((idx == 0 && req.footage.len() >= 1 && beat.role == "hook")
+                    || (idx > 0 && idx % 2 == 0));
+
+            if use_footage_here {
+                let clip_idx = footage_cursor % req.footage.len();
+                footage_cursor += 1;
+                let clip = &req.footage[clip_idx];
+                let scene_dur = beat.end_ms.saturating_sub(beat.start_ms).max(800);
+                let max_safe = clip.duration_ms.saturating_sub(scene_dur.min(clip.duration_ms));
+                let trim_ms = if clip.duration_ms > 1200 {
+                    clip_cursor_ms[clip_idx].min(max_safe)
+                } else {
+                    0
+                };
+                let next_cur = trim_ms.saturating_add(scene_dur);
+                clip_cursor_ms[clip_idx] = if clip.duration_ms > 1500 && next_cur + 800 < clip.duration_ms {
+                    next_cur
+                } else {
+                    0
+                };
+                let motion_preset = if idx == 0 { "zoom_punch" } else { "smooth_ken_burns" };
+                json!({
+                    "id": beat.id,
+                    "role": beat.role,
+                    "startMs": beat.start_ms,
+                    "endMs": beat.end_ms,
+                    "text": beat.text,
+                    "visualSource": "footage",
+                    "aiMotion": {
+                        "engine": "hyperframe",
+                        "theme": "paper",
+                        "title": beat.title,
+                        "subtitle": world_theme,
+                        "takeaway": format!("Act {}", (idx * act_count) / synced_beats.len().max(1) + 1)
+                    },
+                    "media": {
+                        "path": clip.path,
+                        "secondaryPath": null,
+                        "trimStartMs": trim_ms,
+                        "fit": "cover",
+                        "keepAudio": false,
+                        "audioVolume": 0.35
+                    },
+                    "motion": { "preset": motion_preset, "intensity": 0.55 },
+                    "transitionIn": { "preset": if idx == 0 { "hard_cut" } else { "pop_zoom" }, "durationMs": if idx == 0 { 0 } else { 200 } },
+                    "sfx": sfx_arr,
+                    "overlays": []
+                })
+            } else {
+                json!({
+                    "id": beat.id,
+                    "role": beat.role,
+                    "startMs": beat.start_ms,
+                    "endMs": beat.end_ms,
+                    "text": beat.text,
+                    "visualSource": "motion",
+                    "aiMotion": {
+                        "engine": "hyperframe",
+                        "theme": "paper",
+                        "title": beat.title,
+                        "subtitle": world_theme,
+                        "takeaway": format!("Act {}", (idx * act_count) / synced_beats.len().max(1) + 1)
+                    },
+                    "media": {
+                        "path": null,
+                        "secondaryPath": null,
+                        "trimStartMs": 0,
+                        "fit": "cover",
+                        "keepAudio": false,
+                        "audioVolume": 0.35
+                    },
+                    "motion": { "preset": "static_clean", "intensity": 0.2 },
+                    "transitionIn": { "preset": "hard_cut", "durationMs": 0 },
+                    "sfx": sfx_arr,
+                    "overlays": []
+                })
+            }
         })
         .collect();
 
@@ -678,7 +761,7 @@ pub async fn ai_generate_hyperframe_video(
             "updatedAt": now
         },
         "styleReference": req.style_reference,
-        "footageLibrary": [],
+        "footageLibrary": footage_library_json,
         "hyperframe": {
             "html": polished_html,
             "summary": summary,

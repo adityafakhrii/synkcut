@@ -601,7 +601,7 @@ export default function App() {
             className="font-mono-num text-[11px]"
             style={{ color: "var(--text-muted)" }}
           >
-            v3.2
+            v3.3
           </span>
         </div>
 

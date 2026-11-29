@@ -831,6 +831,280 @@ pub async fn process_user_audio(
     })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessedArollResult {
+    pub video_path: String,
+    pub audio_path: String,
+    pub duration_ms: u64,
+    pub original_duration_ms: u64,
+    pub trimmed_ms: u64,
+    pub jump_cut_count: usize,
+    pub transcript: String,
+    pub words: Vec<WordTimestamp>,
+    pub provider_used: String,
+    pub silence_trimmed: bool,
+}
+
+/// Parses FFmpeg `silencedetect` stderr output into kept speech intervals `[(start_s, end_s)]`
+/// with a tiny breathing pad so jump-cuts sound natural and never clip syllables.
+pub(crate) fn parse_silencedetect_intervals(
+    stderr: &str,
+    total_sec: f64,
+    pad_sec: f64,
+) -> Vec<(f64, f64)> {
+    if !total_sec.is_finite() || total_sec <= 0.3 {
+        return vec![(0.0, total_sec.max(0.3))];
+    }
+    let mut silences: Vec<(f64, f64)> = Vec::new();
+    let mut current_start: Option<f64> = None;
+
+    for line in stderr.lines() {
+        if let Some(pos) = line.find("silence_start:") {
+            let num_str = line[pos + "silence_start:".len()..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            if let Ok(v) = num_str.parse::<f64>() {
+                current_start = Some(v.clamp(0.0, total_sec));
+            }
+        } else if let Some(pos) = line.find("silence_end:") {
+            let num_str = line[pos + "silence_end:".len()..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            if let Ok(end_v) = num_str.parse::<f64>() {
+                let start_v = current_start.take().unwrap_or(0.0);
+                let clamped_end = end_v.clamp(start_v, total_sec);
+                if clamped_end - start_v >= 0.35 {
+                    silences.push((start_v, clamped_end));
+                }
+            }
+        }
+    }
+    if let Some(open_start) = current_start {
+        if total_sec - open_start >= 0.35 {
+            silences.push((open_start, total_sec));
+        }
+    }
+
+    if silences.is_empty() {
+        return vec![(0.0, total_sec)];
+    }
+
+    // Invert silence windows into speech intervals with breathing padding
+    let mut raw_speech: Vec<(f64, f64)> = Vec::new();
+    let mut cursor = 0.0_f64;
+    for (s_start, s_end) in silences {
+        let keep_end = (s_start + pad_sec).min(total_sec);
+        if keep_end - cursor >= 0.18 {
+            raw_speech.push((cursor, keep_end));
+        }
+        cursor = (s_end - pad_sec).max(cursor).min(total_sec);
+    }
+    if total_sec - cursor >= 0.18 {
+        raw_speech.push((cursor, total_sec));
+    }
+
+    if raw_speech.is_empty() {
+        return vec![(0.0, total_sec)];
+    }
+
+    // Merge overlapping/adjacent intervals (<0.12s apart)
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (st, en) in raw_speech {
+        if let Some(last) = merged.last_mut() {
+            if st <= last.1 + 0.12 {
+                last.1 = last.1.max(en);
+                continue;
+            }
+        }
+        merged.push((st, en));
+    }
+    merged
+}
+
+pub(crate) async fn run_aroll_jumpcut_ffmpeg(
+    ffmpeg_bin: &std::path::Path,
+    input_path: &std::path::Path,
+    output_mp4: &std::path::Path,
+    intervals: &[(f64, f64)],
+) -> Result<(), String> {
+    use std::process::Stdio;
+    use tokio::process::Command;
+
+    if intervals.is_empty() {
+        return Err("Interval speech A-Roll kosong.".to_string());
+    }
+
+    let mut codec_name = "h264_mf";
+    let mut probe_cmd = Command::new(ffmpeg_bin);
+    probe_cmd
+        .args(["-hide_banner", "-encoders"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    probe_cmd.creation_flags(0x0800_0000);
+    if let Ok(out) = probe_cmd.output().await {
+        let txt = String::from_utf8_lossy(&out.stdout);
+        if !txt.contains("h264_mf") && txt.contains("libopenh264") {
+            codec_name = "libopenh264";
+        }
+    }
+
+    let mut filter_parts = Vec::with_capacity(intervals.len() * 2 + 1);
+    let mut concat_inputs = String::new();
+    for (idx, (st, en)) in intervals.iter().enumerate() {
+        filter_parts.push(format!(
+            "[0:v]trim=start={st:.3}:end={en:.3},setpts=PTS-STARTPTS[v{idx}]"
+        ));
+        filter_parts.push(format!(
+            "[0:a]atrim=start={st:.3}:end={en:.3},asetpts=PTS-STARTPTS[a{idx}]"
+        ));
+        concat_inputs.push_str(&format!("[v{idx}][a{idx}]"));
+    }
+    let n = intervals.len();
+    filter_parts.push(format!("{concat_inputs}concat=n={n}:v=1:a=1[vout][aout]"));
+    let filter_complex = filter_parts.join(";");
+
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.args([
+        "-y",
+        "-i",
+        input_path.to_string_lossy().as_ref(),
+        "-filter_complex",
+        &filter_complex,
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        "-c:v",
+        codec_name,
+        "-b:v",
+        "7000k",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        output_mp4.to_string_lossy().as_ref(),
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let out = tokio::time::timeout(std::time::Duration::from_secs(180), cmd.output())
+        .await
+        .map_err(|_| "Proses auto jump-cut video kamera melebihi batas 3 menit.".to_string())?
+        .map_err(|e| format!("Gagal menjalankan FFmpeg auto jump-cut: {e}"))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Auto jump-cut A-Roll gagal: {stderr}"));
+    }
+    Ok(())
+}
+
+/// Extracts voice from a raw talking-head A-Roll camera video, performs frame-accurate
+/// lip-synced jump-cut silence removal, and transcribes word-by-word timestamps.
+#[tauri::command]
+pub async fn process_aroll_video(
+    app: AppHandle,
+    input_path: String,
+    trim_silence: bool,
+    known_script: Option<String>,
+) -> Result<ProcessedArollResult, String> {
+    let src_pb = PathBuf::from(&input_path);
+    if !src_pb.is_file() {
+        return Err("File video kamera A-Roll tidak ditemukan.".to_string());
+    }
+
+    let cache_dir = audio_cache_dir(&app)?;
+    let stamp = now_millis();
+    let original_duration_ms = probe_audio_duration_ms(&app, &input_path)
+        .await
+        .unwrap_or(5000);
+    let total_sec = (original_duration_ms as f64) / 1000.0;
+
+    let mut final_video_path = input_path.clone();
+    let mut jump_cut_count: usize = 0;
+    let mut did_trim = false;
+
+    if trim_silence && total_sec >= 2.0 {
+        let detect_out = app
+            .shell()
+            .sidecar("ffmpeg")
+            .map_err(|e| format!("Sidecar ffmpeg tidak tersedia: {e}"))?
+            .args([
+                "-i",
+                &input_path,
+                "-af",
+                "silencedetect=noise=-34dB:d=0.45",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .await;
+
+        if let Ok(out) = detect_out {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let intervals = parse_silencedetect_intervals(&stderr, total_sec, 0.08);
+            let kept_sec: f64 = intervals.iter().map(|(s, e)| (e - s).max(0.0)).sum();
+            let removed_sec = (total_sec - kept_sec).max(0.0);
+
+            if removed_sec >= 0.4 && kept_sec >= 1.0 && intervals.len() <= 80 {
+                if let Ok(ffmpeg_bin) = crate::hyperframes_export::resolve_ffmpeg_binary_pub() {
+                    let cut_mp4 = cache_dir.join(format!("aroll_jumpcut_{stamp}.mp4"));
+                    if run_aroll_jumpcut_ffmpeg(&ffmpeg_bin, &src_pb, &cut_mp4, &intervals)
+                        .await
+                        .is_ok()
+                        && cut_mp4.is_file()
+                    {
+                        final_video_path = cut_mp4.to_string_lossy().to_string();
+                        jump_cut_count = intervals.len().saturating_sub(1).max(1);
+                        did_trim = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // Extract clean WAV + word-level transcription from the jump-cut (or original) A-Roll video
+    // Note: pass `trim_silence: false` because video+audio were ALREADY jump-cut together in lip-sync!
+    let processed_audio = process_user_audio(
+        app,
+        Some(final_video_path.clone()),
+        None,
+        None,
+        false,
+        known_script,
+    )
+    .await?;
+
+    let trimmed_ms = original_duration_ms.saturating_sub(processed_audio.duration_ms);
+
+    Ok(ProcessedArollResult {
+        video_path: final_video_path,
+        audio_path: processed_audio.audio_path,
+        duration_ms: processed_audio.duration_ms,
+        original_duration_ms,
+        trimmed_ms,
+        jump_cut_count,
+        transcript: processed_audio.transcript,
+        words: processed_audio.words,
+        provider_used: processed_audio.provider_used,
+        silence_trimmed: did_trim,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -852,5 +1126,109 @@ mod tests {
         assert_eq!(words[0].start_ms, 0);
         assert_eq!(words[3].end_ms, 4000);
         assert!(words[1].start_ms >= words[0].end_ms);
+    }
+
+    #[test]
+    fn test_parse_silencedetect_intervals_removes_middle_silence() {
+        let fake_log = "[silencedetect @ 0x0] silence_start: 1.500\n\
+                        [silencedetect @ 0x0] silence_end: 3.000 | silence_duration: 1.500\n";
+        let intervals = parse_silencedetect_intervals(fake_log, 5.0, 0.08);
+        assert_eq!(intervals.len(), 2);
+        assert!((intervals[0].0 - 0.0).abs() < 0.01);
+        assert!((intervals[0].1 - 1.58).abs() < 0.02);
+        assert!((intervals[1].0 - 2.92).abs() < 0.02);
+        assert!((intervals[1].1 - 5.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_aroll_silence_detect_and_jumpcut_real_mp4() {
+        let ffmpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join("ffmpeg-x86_64-pc-windows-msvc.exe");
+        if !ffmpeg.is_file() {
+            return;
+        }
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        rt.block_on(async {
+            let tmp = std::env::temp_dir().join(format!("synkcut_aroll_test_{}", now_millis()));
+            std::fs::create_dir_all(&tmp).unwrap();
+            let raw_mp4 = tmp.join("raw_aroll.mp4");
+            let cut_mp4 = tmp.join("cut_aroll.mp4");
+
+            // Create a real 4.5s test camera MP4: 1.4s tone + 1.6s silence + 1.5s tone
+            let gen = tokio::process::Command::new(&ffmpeg)
+                .args([
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=duration=4.5:size=360x640:rate=30",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc=if(lt(t\\,1.4)+gt(t\\,3.0)\\,0.35*sin(2*PI*440*t)\\,0):s=44100:d=4.5",
+                    "-c:v",
+                    "h264_mf",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    raw_mp4.to_string_lossy().as_ref(),
+                ])
+                .output()
+                .await
+                .expect("generate raw_aroll.mp4");
+            assert!(
+                gen.status.success(),
+                "generate raw_aroll failed: {}",
+                String::from_utf8_lossy(&gen.stderr)
+            );
+
+            // Detect silence via FFmpeg silencedetect
+            let det = tokio::process::Command::new(&ffmpeg)
+                .args([
+                    "-i",
+                    raw_mp4.to_string_lossy().as_ref(),
+                    "-af",
+                    "silencedetect=noise=-34dB:d=0.45",
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .output()
+                .await
+                .expect("silencedetect");
+            let intervals =
+                parse_silencedetect_intervals(&String::from_utf8_lossy(&det.stderr), 4.5, 0.08);
+            assert_eq!(intervals.len(), 2, "must split into 2 spoken segments");
+
+            // Run lip-synced jump-cut
+            run_aroll_jumpcut_ffmpeg(&ffmpeg, &raw_mp4, &cut_mp4, &intervals)
+                .await
+                .expect("run_aroll_jumpcut_ffmpeg");
+            assert!(cut_mp4.is_file());
+
+            // Verify 0 decode errors on jump-cut MP4
+            let verify = tokio::process::Command::new(&ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-i",
+                    cut_mp4.to_string_lossy().as_ref(),
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .output()
+                .await
+                .expect("verify jumpcut mp4");
+            assert!(verify.status.success());
+            assert!(
+                String::from_utf8_lossy(&verify.stderr).trim().is_empty(),
+                "jump-cut MP4 must have 0 decode errors"
+            );
+
+            let _ = std::fs::remove_dir_all(&tmp);
+        });
     }
 }

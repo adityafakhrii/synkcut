@@ -117,17 +117,30 @@ async function seekVideoDeterministic(video: HTMLVideoElement, targetSec: number
     const done = () => {
       if (settled) return;
       settled = true;
-      video.removeEventListener("seeked", done);
+      video.removeEventListener("seeked", onSeeked);
       resolve();
     };
-    video.addEventListener("seeked", done, { once: true });
+    const onSeeked = () => {
+      // Wait 1 decoded video frame when supported so 4K/60fps camera clips never freeze or duplicate!
+      const vWithRvfc = video as HTMLVideoElement & {
+        requestVideoFrameCallback?: (cb: () => void) => number;
+      };
+      if (typeof vWithRvfc.requestVideoFrameCallback === "function") {
+        vWithRvfc.requestVideoFrameCallback(() => done());
+        window.setTimeout(done, 120);
+      } else {
+        done();
+      }
+    };
+    video.addEventListener("seeked", onSeeked, { once: true });
     video.currentTime = clampedSec;
-    window.setTimeout(done, 180);
+    window.setTimeout(done, 900);
   });
 }
 
 function buildMixPlan(project: SynkcutProject): AudioMixPlan {
   const sfxEvents: SfxMixEvent[] = [];
+  const clipAudioEvents: NonNullable<AudioMixPlan["clipAudioEvents"]> = [];
   for (const scene of project.scenes) {
     for (const sfx of scene.sfx) {
       if (!sfx.preset || sfx.preset === "none") continue;
@@ -137,6 +150,20 @@ function buildMixPlan(project: SynkcutProject): AudioMixPlan {
         volume: sfx.volume ?? 0.65,
       });
     }
+    if (
+      scene.visualSource !== "motion" &&
+      scene.media?.path &&
+      scene.media?.keepAudio
+    ) {
+      const durMs = Math.max(200, scene.endMs - scene.startMs);
+      clipAudioEvents.push({
+        path: scene.media.path,
+        trimStartMs: Math.max(0, scene.media.trimStartMs || 0),
+        timelineStartMs: Math.max(0, scene.startMs),
+        durationMs: durMs,
+        volume: Math.max(0.05, Math.min(1, scene.media.audioVolume ?? 0.35)),
+      });
+    }
   }
 
   return {
@@ -144,6 +171,7 @@ function buildMixPlan(project: SynkcutProject): AudioMixPlan {
     bgmVolume: project.globalStyle.bgm.volume ?? 0.24,
     autoDucking: project.globalStyle.bgm.autoDucking ?? true,
     sfxEvents,
+    clipAudioEvents,
   };
 }
 
@@ -165,12 +193,41 @@ export async function exportProjectToMp4(
   const durationSec = durationMs / 1000;
   const totalFrames = Math.max(1, Math.ceil(durationSec * fps));
 
-  // v3.0 HyperFrames Deterministic Export (Windows Edge/Chrome Headless CDP -> Bundled FFmpeg)
+  // v3.3 HyperFrames + True Hybrid Footage Export (CDP Motion + Native FFmpeg B-Roll Stitching)
   if (isHyperframeProject(project) && isTauriRuntime()) {
+    const allWords = project.voiceover?.words ?? [];
+    const footageSegments = project.scenes
+      .filter((s) => s.visualSource !== "motion" && Boolean(s.media?.path))
+      .map((s) => {
+        const startSec = Math.max(0, s.startMs / 1000);
+        const endSec = Math.max(startSec + 0.2, s.endMs / 1000);
+        const segWords = allWords
+          .filter((w) => w.endMs / 1000 > startSec && w.startMs / 1000 < endSec)
+          .map((w) => ({
+            word: w.word,
+            startSec: w.startMs / 1000,
+            endSec: w.endMs / 1000,
+          }));
+        const hasSplit = (s.overlays ?? []).some((o) => o?.type === "split_screen");
+        return {
+          startSec,
+          endSec,
+          mediaPath: s.media.path!,
+          trimStartSec: Math.max(0, (s.media.trimStartMs || 0) / 1000),
+          secondaryPath: hasSplit ? s.media.secondaryPath ?? s.media.path ?? null : null,
+          motionPreset: s.motion?.preset ?? "smooth_ken_burns",
+          captionText: s.text || "",
+          words: segWords,
+        };
+      });
+
     options.onProgress?.({
       percent: 3,
       stage: "init",
-      message: `Menyiapkan export HyperFrames ${width}×${height} @ ${fps}fps (${totalFrames} frame)...`,
+      message:
+        footageSegments.length > 0
+          ? `Menyiapkan export Hybrid (${footageSegments.length} klip kamera + animasi)...`
+          : `Menyiapkan export video ${width}×${height} @ ${fps}fps...`,
       currentFrame: 0,
       totalFrames,
       elapsedMs: 0,
@@ -187,11 +244,12 @@ export async function exportProjectToMp4(
       audioPath: options.audioPath,
       generateDemoAudio: options.generateDemoAudio,
       mixPlan: buildMixPlan(project),
+      footageSegments,
     });
     options.onProgress?.({
       percent: 100,
       stage: "done",
-      message: "Export MP4 HyperFrames selesai!",
+      message: "Export MP4 selesai!",
       currentFrame: totalFrames,
       totalFrames,
       elapsedMs: performance.now() - startedAt,

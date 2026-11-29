@@ -559,9 +559,11 @@ export default function StudioView({
       : currentPlayScene?.media?.path || footagePath;
   const activeSecondaryPath = currentPlayScene?.media?.secondaryPath || null;
 
-  // Seamless Multi-Clip Pool Sync + Render 9:16 preview frame
+  // Seamless Multi-Clip Pool Sync + Render 9:16 preview frame (supports Hybrid HyperFrames + B-Roll!)
   useEffect(() => {
-    if (isHyperframeProject(project)) return;
+    const isHf = isHyperframeProject(project);
+    const isFootageNow = currentPlayScene?.visualSource !== "motion" && Boolean(activeMediaPath);
+    if (isHf && !isFootageNow) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -586,6 +588,11 @@ export default function StudioView({
       }
 
       if (videoEl && currentPlayScene && videoEl.readyState >= 1 && videoEl.duration > 0) {
+        const keepClipAud = Boolean(currentPlayScene.media?.keepAudio);
+        videoEl.muted = !keepClipAud;
+        videoEl.volume = keepClipAud
+          ? Math.max(0, Math.min(1, currentPlayScene.media?.audioVolume ?? 0.35))
+          : 0;
         const localSec =
           Math.max(
             0,
@@ -2484,7 +2491,7 @@ export default function StudioView({
               </button>
             </div>
 
-            {/* Hero 9:16 Video Canvas (v3.0 HyperFrames Live Iframe OR Legacy Canvas 2D/WebGL) */}
+            {/* Hero 9:16 Video Canvas (v3.3 True Hybrid: Live HyperFrames + Layered B-Roll/Camera Canvas) */}
             {isHyperframeProject(project) ? (
               <div
                 className="relative h-full max-h-full w-auto overflow-hidden rounded-2xl"
@@ -2499,6 +2506,18 @@ export default function StudioView({
                   project={project}
                   currentTimeMs={currentTimeMs}
                   showSafeZone={showSafeZone}
+                />
+                <canvas
+                  ref={canvasRef}
+                  width={1080}
+                  height={1920}
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  style={{
+                    opacity:
+                      currentPlayScene?.visualSource !== "motion" && Boolean(activeMediaPath)
+                        ? 1
+                        : 0,
+                  }}
                 />
               </div>
             ) : (
@@ -3006,6 +3025,114 @@ export default function StudioView({
                               className="w-full accent-[var(--accent)] cursor-pointer"
                             />
                           </div>
+
+                          {/* Original Clip Audio Mix Toggle & Volume */}
+                          <div
+                            className="space-y-2 rounded-lg p-2.5"
+                            style={{
+                              backgroundColor: "var(--bg-elevated)",
+                              border: "1px solid var(--border-subtle)",
+                            }}
+                          >
+                            <label className="flex items-center justify-between text-xs cursor-pointer">
+                              <span className="font-medium">Ikutkan Suara Asli Klip</span>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(activeScene.media.keepAudio)}
+                                onChange={(e) => {
+                                  const keep = e.target.checked;
+                                  commitProjectChange((prev) => ({
+                                    ...prev,
+                                    scenes: prev.scenes.map((s) =>
+                                      s.id === activeScene.id
+                                        ? {
+                                            ...s,
+                                            media: {
+                                              ...s.media,
+                                              keepAudio: keep,
+                                              audioVolume: s.media.audioVolume ?? 0.4,
+                                            },
+                                          }
+                                        : s
+                                    ),
+                                  }));
+                                }}
+                              />
+                            </label>
+                            {activeScene.media.keepAudio && (
+                              <div>
+                                <div className="mb-1 flex items-center justify-between text-[11px]">
+                                  <span style={{ color: "var(--text-secondary)" }}>Volume Suara Klip</span>
+                                  <span className="font-mono-num" style={{ color: "var(--text-muted)" }}>
+                                    {Math.round((activeScene.media.audioVolume ?? 0.4) * 100)}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0.05}
+                                  max={1}
+                                  step={0.05}
+                                  value={activeScene.media.audioVolume ?? 0.4}
+                                  onChange={(e) => {
+                                    const vol = Number(e.target.value);
+                                    commitProjectChange(
+                                      (prev) => ({
+                                        ...prev,
+                                        scenes: prev.scenes.map((s) =>
+                                          s.id === activeScene.id
+                                            ? { ...s, media: { ...s.media, audioVolume: vol } }
+                                            : s
+                                        ),
+                                      }),
+                                      false
+                                    );
+                                  }}
+                                  className="w-full accent-[var(--accent)] cursor-pointer"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          {/* 1-Click Split-Screen B-Roll Toggle */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const hasSplit = activeScene.overlays.some((o) => o.type === "split_screen");
+                              commitProjectChange((prev) => ({
+                                ...prev,
+                                scenes: prev.scenes.map((s) => {
+                                  if (s.id !== activeScene.id) return s;
+                                  if (hasSplit) {
+                                    return {
+                                      ...s,
+                                      overlays: s.overlays.filter((o) => o.type !== "split_screen"),
+                                    };
+                                  }
+                                  const altClip =
+                                    projectClipPaths.find((p) => p !== s.media.path) ??
+                                    s.media.path;
+                                  return {
+                                    ...s,
+                                    media: { ...s.media, secondaryPath: altClip },
+                                    overlays: [
+                                      ...s.overlays.filter((o) => o.type !== "split_screen"),
+                                      {
+                                        id: `ov_split_${Date.now()}`,
+                                        type: "split_screen",
+                                        text: "B-Roll",
+                                        position: "center",
+                                      },
+                                    ],
+                                  };
+                                }),
+                              }));
+                            }}
+                            className="ui-btn-secondary flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium cursor-pointer"
+                          >
+                            {activeScene.overlays.some((o) => o.type === "split_screen")
+                              ? "Matikan Split-Screen B-Roll"
+                              : "Aktifkan Split-Screen (2 Klip Atas-Bawah)"}
+                          </button>
                         </div>
                       )}
 

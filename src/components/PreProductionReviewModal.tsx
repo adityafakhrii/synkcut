@@ -451,22 +451,25 @@ export default function PreProductionReviewModal({
       const targetMedium = overrideMedium ?? resolvedMedium;
 
       let rawProject: SynkcutProject;
-      if (
-        (targetMedium === "interactive_editorial" || targetMedium === "hyperframe") &&
-        draft.visualMode !== "hybrid"
-      ) {
+      if (targetMedium === "interactive_editorial" || targetMedium === "hyperframe") {
         attempted3d = true;
         const isEditorial = targetMedium === "interactive_editorial";
         setProgressText(
-          isEditorial
-            ? "Sedang merancang kartu UI interaktif & animasi maskot..."
-            : "Sedang merancang animasi 3D & tata letak video..."
+          draft.visualMode === "hybrid" && draft.attachedClips.length > 0
+            ? isEditorial
+              ? "Meracik video Hybrid: Klip Kamera B-Roll + Editorial Interaktif..."
+              : "Meracik video Hybrid: Klip Kamera B-Roll + Sinematik 3D..."
+            : isEditorial
+              ? "Sedang merancang kartu UI interaktif & animasi maskot..."
+              : "Sedang merancang animasi 3D & tata letak video..."
         );
         rawProject = await aiGenerateHyperframeVideo({
           projectTitle: projectTitle.trim() || "Video Baru",
           format: draft.format,
           userPrompt: draft.userPrompt ?? null,
           visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
+          visualMode: draft.visualMode,
+          footage: draft.visualMode === "hybrid" ? draft.attachedClips : [],
           beats: activeBeats,
           words: activeAudio.words,
           customDesign,

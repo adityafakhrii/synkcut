@@ -44,8 +44,10 @@ import {
   isTauriRuntime,
   listenGenerationProgress,
   pickLocalAudio,
+  pickLocalVideo,
   pickLocalVideos,
   probeMedia,
+  processArollVideo,
   processUserAudio,
   resolveAutoRenderMedium,
   toAssetUrl,
@@ -221,6 +223,9 @@ export default function WizardView({
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [audioResult, setAudioResult] = useState<ProcessedAudioResult | null>(null);
+  const [arollInfo, setArollInfo] = useState<{ jumpCutCount: number; trimmedMs: number } | null>(
+    null
+  );
 
   // Mic Recording
   const [isRecording, setIsRecording] = useState(false);
@@ -418,7 +423,60 @@ export default function WizardView({
         trimSilence,
         knownScript: fullScriptText,
       });
+      setArollInfo(null);
       setAudioResult(res);
+    } catch (err) {
+      setAudioError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsProcessingAudio(false);
+    }
+  }
+
+  async function handleImportArollCameraVideo() {
+    if (!isTauriRuntime()) return;
+    setAudioError(null);
+    const picked = await pickLocalVideo();
+    if (!picked) return;
+    setIsProcessingAudio(true);
+    try {
+      const res = await processArollVideo({
+        inputPath: picked,
+        trimSilence,
+        knownScript: fullScriptText.trim() || null,
+      });
+      setArollInfo({ jumpCutCount: res.jumpCutCount, trimmedMs: res.trimmedMs });
+      setAudioResult({
+        audioPath: res.audioPath,
+        durationMs: res.durationMs,
+        transcript: res.transcript,
+        words: res.words,
+        providerUsed: res.providerUsed,
+        silenceTrimmed: res.silenceTrimmed,
+      });
+      if (!fullScriptText.trim() && res.transcript.trim()) {
+        setScriptInputMode("raw");
+        setRawScript(res.transcript.trim());
+      }
+      // Automatically attach the lip-synced Jump-Cut A-Roll video as the primary clip!
+      const info = await probeMedia(res.videoPath).catch(() => ({ durationMs: res.durationMs }));
+      const frames = await extractFootageFrames(res.videoPath, 4).catch(() => []);
+      const fileName = res.videoPath.split(/[\\/]/).pop() || "aroll_kamera.mp4";
+      setFootageClips((prev) => {
+        const filtered = prev.filter((c) => c.path !== res.videoPath);
+        return [
+          {
+            path: res.videoPath,
+            fileName: res.silenceTrimmed ? `${fileName} (Auto Jump-Cut)` : fileName,
+            durationMs: info.durationMs || res.durationMs,
+            thumbnails: frames.map((f) => f.dataUrl),
+            frameTimestampsMs: frames.map((f) => f.timestampMs),
+          },
+          ...filtered,
+        ];
+      });
+      if (visualMode === "motion") {
+        setVisualMode("hybrid");
+      }
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -653,22 +711,25 @@ export default function WizardView({
             : bgmPreset;
 
         let rawProj: SynkcutProject;
-        if (
-          (effectiveMedium === "interactive_editorial" || effectiveMedium === "hyperframe") &&
-          (visualMode === "motion" || footageClips.length === 0)
-        ) {
+        if (effectiveMedium === "interactive_editorial" || effectiveMedium === "hyperframe") {
           attempted3d = true;
           const isEditorial = effectiveMedium === "interactive_editorial";
           setAssembleStatus(
-            isEditorial
-              ? "Sedang merancang kartu UI interaktif & animasi maskot..."
-              : "Sedang merancang animasi 3D & tata letak video..."
+            visualMode === "hybrid" && footageClips.length > 0
+              ? isEditorial
+                ? "Meracik video Hybrid: Klip Kamera B-Roll + Editorial Interaktif..."
+                : "Meracik video Hybrid: Klip Kamera B-Roll + Sinematik 3D..."
+              : isEditorial
+                ? "Sedang merancang kartu UI interaktif & animasi maskot..."
+                : "Sedang merancang animasi 3D & tata letak video..."
           );
           rawProj = await aiGenerateHyperframeVideo({
             projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "Video Baru",
             format,
             userPrompt: topic.trim() || null,
             visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
+            visualMode,
+            footage: visualMode === "hybrid" ? footageClips : [],
             beats: syncedBeats,
             words: finalAudio?.words ?? [],
             customDesign: effectiveCustomDesign,
@@ -1555,6 +1616,27 @@ export default function WizardView({
                             Upload MP3/WAV
                           </button>
                         </div>
+
+                        <button
+                          type="button"
+                          disabled={isProcessingAudio || isRecording || !isTauriRuntime()}
+                          onClick={handleImportArollCameraVideo}
+                          className="ui-btn-secondary flex h-9 w-full items-center justify-center gap-2 rounded-md text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                          style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
+                        >
+                          {isProcessingAudio ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Film className="h-3.5 w-3.5" />
+                          )}
+                          Ambil Suara dari Video Kamera (Auto Jump-Cut)
+                        </button>
+                        {arollInfo && arollInfo.jumpCutCount > 0 && (
+                          <p className="text-[11px]" style={{ color: "var(--accent)" }}>
+                            A-Roll Siap: {arollInfo.jumpCutCount} jeda hening dipotong otomatis (-
+                            {(arollInfo.trimmedMs / 1000).toFixed(1)} dtk) &amp; klip otomatis terpasang.
+                          </p>
+                        )}
                       </div>
                     )}
 

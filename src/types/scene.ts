@@ -435,6 +435,10 @@ export interface SceneItem {
     secondaryPath?: string | null;
     trimStartMs: number;
     fit: "cover" | "contain";
+    /** Optional: keep original audio from camera / B-Roll clip during playback & export */
+    keepAudio?: boolean;
+    /** Optional: volume multiplier (0.0 - 1.0) for original clip audio */
+    audioVolume?: number;
   };
   motion: {
     preset: MotionPreset;

@@ -299,6 +299,16 @@ pub struct SfxMixEvent {
     pub volume: f64,
 }
 
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipAudioEvent {
+    pub path: String,
+    pub trim_start_ms: u64,
+    pub timeline_start_ms: u64,
+    pub duration_ms: u64,
+    pub volume: f64,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioMixPlan {
@@ -306,6 +316,8 @@ pub struct AudioMixPlan {
     pub bgm_volume: Option<f64>,
     pub auto_ducking: Option<bool>,
     pub sfx_events: Option<Vec<SfxMixEvent>>,
+    #[serde(default)]
+    pub clip_audio_events: Option<Vec<ClipAudioEvent>>,
 }
 
 fn build_audio_mix_graph(
@@ -313,7 +325,8 @@ fn build_audio_mix_graph(
     bgm_input_idx: Option<usize>,
     bgm_volume: f64,
     auto_ducking: bool,
-    sfx_inputs: &[(usize, u64, f64)], // (ffmpeg_input_index, timestamp_ms, volume)
+    sfx_inputs: &[(usize, u64, f64)],        // (ffmpeg_input_index, timestamp_ms, volume)
+    clip_audio_inputs: &[(usize, u64, f64)], // (ffmpeg_input_index, timeline_start_ms, volume)
 ) -> Option<(String, String)> {
     let mut filters: Vec<String> = Vec::new();
     let mut mix_labels: Vec<String> = Vec::new();
@@ -353,6 +366,14 @@ fn build_audio_mix_graph(
             "[{inp}:a]aformat=sample_rates=44100:channel_layouts=stereo,volume={safe_vol:.2},adelay={ts_ms}|{ts_ms}[sfx_{idx}]"
         ));
         mix_labels.push(format!("[sfx_{idx}]"));
+    }
+
+    for (idx, (inp, ts_ms, vol)) in clip_audio_inputs.iter().enumerate() {
+        let safe_vol = vol.clamp(0.05, 1.2);
+        filters.push(format!(
+            "[{inp}:a]aformat=sample_rates=44100:channel_layouts=stereo,volume={safe_vol:.2},adelay={ts_ms}|{ts_ms}[clipa_{idx}]"
+        ));
+        mix_labels.push(format!("[clipa_{idx}]"));
     }
 
     if mix_labels.is_empty() {
@@ -581,9 +602,49 @@ pub(crate) async fn mux_export_mp4_internal(
         }
     }
 
-    if let Some((filter_graph, audio_map)) =
-        build_audio_mix_graph(has_voice, bgm_input_idx, bgm_volume, auto_ducking, &sfx_inputs)
-    {
+    // Optional original clip audio tracks (A-Roll / B-Roll camera audio)
+    let mut clip_audio_inputs: Vec<(usize, u64, f64)> = Vec::new();
+    if let Some(clip_events) = mix_plan.as_ref().and_then(|m| m.clip_audio_events.as_ref()) {
+        for cev in clip_events.iter().take(24) {
+            if cev.path.trim().is_empty() || !PathBuf::from(&cev.path).is_file() || cev.duration_ms < 200 {
+                continue;
+            }
+            // Verify clip actually has an audio stream so FFmpeg never fails on silent B-Roll clips!
+            let has_aud = match probe_media(app.clone(), cev.path.clone()).await {
+                Ok(info) => info.has_audio,
+                Err(_) => false,
+            };
+            if !has_aud {
+                continue;
+            }
+            let trim_s = (cev.trim_start_ms as f64) / 1000.0;
+            let dur_s = ((cev.duration_ms as f64) / 1000.0).clamp(0.2, 600.0);
+            let safe_vol = if cev.volume.is_finite() {
+                cev.volume.clamp(0.05, 1.2)
+            } else {
+                0.35
+            };
+            args.extend([
+                "-ss".to_string(),
+                format!("{trim_s:.3}"),
+                "-t".to_string(),
+                format!("{dur_s:.3}"),
+                "-i".to_string(),
+                cev.path.clone(),
+            ]);
+            clip_audio_inputs.push((next_input_idx, cev.timeline_start_ms, safe_vol));
+            next_input_idx += 1;
+        }
+    }
+
+    if let Some((filter_graph, audio_map)) = build_audio_mix_graph(
+        has_voice,
+        bgm_input_idx,
+        bgm_volume,
+        auto_ducking,
+        &sfx_inputs,
+        &clip_audio_inputs,
+    ) {
         args.extend([
             "-filter_complex".to_string(),
             filter_graph,
@@ -832,6 +893,7 @@ pub fn run() {
             style_ref::analyze_design_reference,
             audio::generate_tts_audio,
             audio::process_user_audio,
+            audio::process_aroll_video,
             audio_pack::get_audio_pack_catalog,
             audio_pack::ensure_audio_pack_asset
         ])
@@ -873,12 +935,19 @@ mod tests {
 
     #[test]
     fn test_build_audio_mix_graph_with_ducking_and_sfx() {
-        let (graph, out_label) =
-            build_audio_mix_graph(true, Some(2), 0.25, true, &[(3, 1500, 0.7)])
-                .expect("should produce mix graph");
+        let (graph, out_label) = build_audio_mix_graph(
+            true,
+            Some(2),
+            0.25,
+            true,
+            &[(3, 1500, 0.7)],
+            &[(4, 2200, 0.4)],
+        )
+        .expect("should produce mix graph");
         assert!(graph.contains("sidechaincompress"));
         assert!(graph.contains("adelay=1500|1500"));
-        assert!(graph.contains("amix=inputs=3"));
+        assert!(graph.contains("adelay=2200|2200"));
+        assert!(graph.contains("amix=inputs=4"));
         assert_eq!(out_label, "[aout]");
     }
 }

@@ -165,11 +165,20 @@ export interface SfxMixEvent {
   volume: number;
 }
 
+export interface ClipAudioEvent {
+  path: string;
+  trimStartMs: number;
+  timelineStartMs: number;
+  durationMs: number;
+  volume: number;
+}
+
 export interface AudioMixPlan {
   bgmPreset?: string | null;
   bgmVolume?: number;
   autoDucking?: boolean;
   sfxEvents?: SfxMixEvent[];
+  clipAudioEvents?: ClipAudioEvent[];
 }
 
 export async function getAudioPackCatalog(): Promise<AudioPackCatalog> {
@@ -1272,11 +1281,38 @@ export async function aiRepair3dDiorama(req: {
 
 /* ==================== V3.0 HYPERFRAMES + 6 CRAFT SKILLS ==================== */
 
+export interface ProcessedArollResult {
+  videoPath: string;
+  audioPath: string;
+  durationMs: number;
+  originalDurationMs: number;
+  trimmedMs: number;
+  jumpCutCount: number;
+  transcript: string;
+  words: Array<{ word: string; startMs: number; endMs: number }>;
+  providerUsed: string;
+  silenceTrimmed: boolean;
+}
+
+export async function processArollVideo(req: {
+  inputPath: string;
+  trimSilence?: boolean;
+  knownScript?: string | null;
+}): Promise<ProcessedArollResult> {
+  return invoke<ProcessedArollResult>("process_aroll_video", {
+    inputPath: req.inputPath,
+    trimSilence: req.trimSilence ?? true,
+    knownScript: req.knownScript ?? null,
+  });
+}
+
 export async function aiGenerateHyperframeVideo(req: {
   projectTitle: string;
   format: string;
   userPrompt?: string | null;
   visualStyle?: "cinematic_3d" | "interactive_editorial";
+  visualMode?: "motion" | "hybrid" | "footage";
+  footage?: FootageInputItem[];
   beats: StoryboardBeat[];
   words: WordTimestamp[];
   customDesign?: CustomDesignDirection | null;
@@ -1349,6 +1385,17 @@ export async function registerHyperframePreview(html: string): Promise<string | 
   }
 }
 
+export interface HyperframeFootageSegment {
+  startSec: number;
+  endSec: number;
+  mediaPath: string;
+  trimStartSec: number;
+  secondaryPath?: string | null;
+  motionPreset?: string;
+  captionText?: string;
+  words?: Array<{ word: string; startSec: number; endSec: number }>;
+}
+
 export async function exportHyperframeMp4(params: {
   html: string;
   durationSec: number;
@@ -1359,6 +1406,7 @@ export async function exportHyperframeMp4(params: {
   audioPath: string | null;
   generateDemoAudio: boolean;
   mixPlan?: AudioMixPlan | null;
+  footageSegments?: HyperframeFootageSegment[];
 }): Promise<ExportResult> {
   return invoke<ExportResult>("export_hyperframe_mp4", {
     req: {
@@ -1371,6 +1419,7 @@ export async function exportHyperframeMp4(params: {
       audioPath: params.audioPath,
       generateDemoAudio: params.generateDemoAudio,
       mixPlan: params.mixPlan ?? null,
+      footageSegments: params.footageSegments ?? [],
     },
   });
 }

@@ -145,6 +145,32 @@ const VENDOR_THREE_CORE_JS: &[u8] = include_bytes!("../../public/vendor/three.co
 const VENDOR_S3_KIT_JS: &[u8] = include_bytes!("../../public/vendor/s3-kit.js");
 const VENDOR_EDITORIAL_KIT_JS: &[u8] = include_bytes!("../../public/vendor/editorial-kit.js");
 
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct HyperframeSegmentWord {
+    pub word: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct HyperframeFootageSegment {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub media_path: String,
+    #[serde(default)]
+    pub trim_start_sec: f64,
+    #[serde(default)]
+    pub secondary_path: Option<String>,
+    #[serde(default)]
+    pub motion_preset: Option<String>,
+    #[serde(default)]
+    pub caption_text: Option<String>,
+    #[serde(default)]
+    pub words: Vec<HyperframeSegmentWord>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportHyperframeMp4Request {
@@ -157,6 +183,8 @@ pub struct ExportHyperframeMp4Request {
     pub audio_path: Option<String>,
     pub generate_demo_audio: bool,
     pub mix_plan: Option<AudioMixPlan>,
+    #[serde(default)]
+    pub footage_segments: Option<Vec<HyperframeFootageSegment>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,6 +205,10 @@ fn find_chromium_browser() -> Option<PathBuf> {
         PathBuf::from(&local_app).join(r"Microsoft\Edge\Application\msedge.exe"),
     ];
     candidates.into_iter().find(|p| p.is_file())
+}
+
+pub(crate) fn resolve_ffmpeg_binary_pub() -> Result<PathBuf, String> {
+    resolve_ffmpeg_binary()
 }
 
 fn resolve_ffmpeg_binary() -> Result<PathBuf, String> {
@@ -531,6 +563,337 @@ pub(crate) async fn capture_hyperframe_keyframes_internal(
     Ok(out)
 }
 
+fn format_ass_time(sec: f64) -> String {
+    let clamped = sec.max(0.0);
+    let total_cs = (clamped * 100.0).round() as u64;
+    let cs = total_cs % 100;
+    let total_s = total_cs / 100;
+    let s = total_s % 60;
+    let total_m = total_s / 60;
+    let m = total_m % 60;
+    let h = total_m / 60;
+    format!("{h}:{m:02}:{s:02}.{cs:02}")
+}
+
+fn escape_ass_text(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('{', "(")
+        .replace('}', ")")
+        .replace('\n', " ")
+        .trim()
+        .to_string()
+}
+
+fn write_segment_ass_subtitles(
+    ass_path: &Path,
+    seg: &HyperframeFootageSegment,
+    out_w: u32,
+    out_h: u32,
+) -> bool {
+    let seg_dur = (seg.end_sec - seg.start_sec).max(0.2);
+    let font_size = if out_w >= 1000 { 54 } else { 36 };
+    let margin_v = if out_h >= 1800 { 260 } else { 175 };
+    let mut lines = vec![
+        "[Script Info]".to_string(),
+        "ScriptType: v4.00+".to_string(),
+        format!("PlayResX: {out_w}"),
+        format!("PlayResY: {out_h}"),
+        "".to_string(),
+        "[V4+ Styles]".to_string(),
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding".to_string(),
+        format!(
+            "Style: Default,Segoe UI,{font_size},&H00FFFFFF,&H0038E59D,&H00141413,&H96000000,-1,0,0,0,100,100,0,0,1,4,2,2,72,72,{margin_v},1"
+        ),
+        "".to_string(),
+        "[Events]".to_string(),
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text".to_string(),
+    ];
+
+    let mut added = 0usize;
+    if !seg.words.is_empty() {
+        for chunk in seg.words.chunks(4) {
+            let Some(first) = chunk.first() else { continue };
+            let Some(last) = chunk.last() else { continue };
+            let st = (first.start_sec - seg.start_sec).clamp(0.0, seg_dur);
+            let en = (last.end_sec - seg.start_sec).clamp(st + 0.12, seg_dur);
+            let txt = escape_ass_text(
+                &chunk
+                    .iter()
+                    .map(|w| w.word.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            if !txt.is_empty() {
+                lines.push(format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{}",
+                    format_ass_time(st),
+                    format_ass_time(en),
+                    txt
+                ));
+                added += 1;
+            }
+        }
+    } else if let Some(ref cap) = seg.caption_text {
+        let cleaned = escape_ass_text(cap);
+        if !cleaned.is_empty() {
+            lines.push(format!(
+                "Dialogue: 0,{},{},Default,,0,0,0,,{}",
+                format_ass_time(0.0),
+                format_ass_time(seg_dur),
+                cleaned
+            ));
+            added += 1;
+        }
+    }
+
+    if added == 0 {
+        return false;
+    }
+    std::fs::write(ass_path, lines.join("\n")).is_ok()
+}
+
+pub(crate) async fn render_footage_segment_ffmpeg(
+    ffmpeg_bin: &Path,
+    seg: &HyperframeFootageSegment,
+    out_path: &Path,
+    ass_path: &Path,
+    out_w: u32,
+    out_h: u32,
+    fps: u32,
+    codec_name: &str,
+    bitrate: &str,
+) -> Result<(), String> {
+    let seg_dur = (seg.end_sec - seg.start_sec).max(0.2);
+    let trim_s = seg.trim_start_sec.max(0.0);
+    let has_ass = write_segment_ass_subtitles(ass_path, seg, out_w, out_h);
+    let ass_filter_suffix = if has_ass {
+        let escaped = ass_path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace(':', "\\:");
+        format!(",ass='{escaped}'")
+    } else {
+        String::new()
+    };
+
+    let has_secondary = seg
+        .secondary_path
+        .as_deref()
+        .filter(|p| !p.trim().is_empty() && Path::new(p).is_file());
+
+    let mut cmd = Command::new(ffmpeg_bin);
+    if let Some(sec_path) = has_secondary {
+        let half_h = out_h / 2;
+        let filter = format!(
+            "[0:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h},fps={fps},setsar=1[top];\
+             [1:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h},fps={fps},setsar=1[bot];\
+             [top][bot]vstack=inputs=2{ass_filter_suffix},format=yuv420p[vout]"
+        );
+        cmd.args([
+            "-y",
+            "-stream_loop",
+            "-1",
+            "-ss",
+            &format!("{trim_s:.3}"),
+            "-t",
+            &format!("{seg_dur:.3}"),
+            "-i",
+            &seg.media_path,
+            "-stream_loop",
+            "-1",
+            "-t",
+            &format!("{seg_dur:.3}"),
+            "-i",
+            sec_path,
+            "-filter_complex",
+            &filter,
+            "-map",
+            "[vout]",
+            "-an",
+            "-c:v",
+            codec_name,
+            "-b:v",
+            bitrate,
+            "-r",
+            &fps.to_string(),
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            out_path.to_string_lossy().as_ref(),
+        ]);
+    } else {
+        let zoom_factor: f64 = match seg.motion_preset.as_deref() {
+            Some("zoom_punch") => 1.08,
+            Some("smooth_ken_burns") => 1.04,
+            _ => 1.0,
+        };
+        let sw = ((out_w as f64) * zoom_factor).round() as u32;
+        let sh = ((out_h as f64) * zoom_factor).round() as u32;
+        let vf = format!(
+            "scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps={fps},setsar=1{ass_filter_suffix},format=yuv420p"
+        );
+        cmd.args([
+            "-y",
+            "-stream_loop",
+            "-1",
+            "-ss",
+            &format!("{trim_s:.3}"),
+            "-t",
+            &format!("{seg_dur:.3}"),
+            "-i",
+            &seg.media_path,
+            "-vf",
+            &vf,
+            "-an",
+            "-c:v",
+            codec_name,
+            "-b:v",
+            bitrate,
+            "-r",
+            &fps.to_string(),
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            out_path.to_string_lossy().as_ref(),
+        ]);
+    }
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| format!("Gagal memproses segmen footage kamera: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("FFmpeg gagal merender segmen footage: {stderr}"));
+    }
+    Ok(())
+}
+
+async fn render_cdp_motion_span(
+    sess: &mut CdpSession,
+    ffmpeg_bin: &Path,
+    out_path: &Path,
+    start_sec: f64,
+    end_sec: f64,
+    safe_fps: u32,
+    out_w: u32,
+    out_h: u32,
+    codec_name: &str,
+    bitrate: &str,
+    app: &AppHandle,
+    global_frame_offset: &mut u32,
+    global_total_frames: u32,
+) -> Result<(), String> {
+    let span_dur = (end_sec - start_sec).max(0.1);
+    let span_frames = ((span_dur * (safe_fps as f64)).round() as u32).max(2);
+
+    let mut ff_cmd = Command::new(ffmpeg_bin);
+    ff_cmd
+        .args([
+            "-y",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-r",
+            &safe_fps.to_string(),
+            "-i",
+            "pipe:0",
+            "-vf",
+            &format!("scale={out_w}:{out_h}:flags=lanczos,format=yuv420p"),
+            "-c:v",
+            codec_name,
+            "-b:v",
+            bitrate,
+            "-r",
+            &safe_fps.to_string(),
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            out_path.to_string_lossy().as_ref(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    ff_cmd.creation_flags(0x0800_0000);
+
+    let mut ff_child = ff_cmd
+        .spawn()
+        .map_err(|e| format!("Gagal memulai encoder FFmpeg: {e}"))?;
+    let mut ff_stdin = ff_child
+        .stdin
+        .take()
+        .ok_or_else(|| "Gagal membuka stdin FFmpeg.".to_string())?;
+
+    let mut pipe_err: Option<String> = None;
+    for fidx in 0..span_frames {
+        let t_sec = start_sec + (fidx as f64) / (safe_fps as f64);
+        match sess.render_and_capture_jpeg(t_sec, 92).await {
+            Ok(jpg) => {
+                if let Err(e) = ff_stdin.write_all(&jpg).await {
+                    pipe_err = Some(format!("FFmpeg pipe write gagal di frame {fidx}: {e}"));
+                    break;
+                }
+            }
+            Err(e) => {
+                pipe_err = Some(e);
+                break;
+            }
+        }
+        *global_frame_offset += 1;
+        if *global_frame_offset % 12 == 0 || fidx + 1 == span_frames {
+            let ratio = ((*global_frame_offset as f64) / (global_total_frames.max(1) as f64)).min(1.0);
+            let _ = app.emit(
+                "export-progress",
+                ExportProgressEvent {
+                    stage: "encoding".to_string(),
+                    percent: 5.0 + ratio * 80.0,
+                    message: format!("Memproses video ({:.0}%)...", ratio * 100.0),
+                },
+            );
+        }
+    }
+
+    drop(ff_stdin);
+    let ff_out = ff_child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("Gagal menunggu proses FFmpeg: {e}"))?;
+
+    if let Some(err) = pipe_err {
+        let stderr = String::from_utf8_lossy(&ff_out.stderr);
+        return Err(format!("{err}\n{stderr}"));
+    }
+    if !ff_out.status.success() {
+        let stderr = String::from_utf8_lossy(&ff_out.stderr);
+        return Err(format!("Encoding H.264 gagal: {stderr}"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn export_hyperframe_mp4(
     app: AppHandle,
@@ -556,8 +919,6 @@ pub async fn export_hyperframe_mp4(
             message: "Menyiapkan proses simpan video MP4...".to_string(),
         },
     );
-
-    let mut sess = CdpSession::launch(req.html, 1080, 1920, capture_scale).await?;
 
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -587,99 +948,198 @@ pub async fn export_hyperframe_mp4(
     }
 
     let bitrate = if out_w >= 1080 { "8000k" } else { "4500k" };
-    let mut ff_cmd = Command::new(&ffmpeg_bin);
-    ff_cmd
-        .args([
-            "-y",
-            "-f",
-            "image2pipe",
-            "-vcodec",
-            "mjpeg",
-            "-r",
-            &safe_fps.to_string(),
-            "-i",
-            "pipe:0",
-            "-vf",
-            &format!("scale={out_w}:{out_h}:flags=lanczos,format=yuv420p"),
-            "-c:v",
+
+    // Collect valid hybrid footage segments sorted chronologically
+    let mut valid_footage: Vec<HyperframeFootageSegment> = req
+        .footage_segments
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| {
+            !s.media_path.trim().is_empty()
+                && Path::new(&s.media_path).is_file()
+                && s.end_sec > s.start_sec + 0.1
+        })
+        .collect();
+    valid_footage.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
+
+    if valid_footage.is_empty() {
+        // Pure HyperFrames single-pass CDP -> FFmpeg path
+        let mut sess = CdpSession::launch(req.html, 1080, 1920, capture_scale).await?;
+        let mut frame_cursor = 0u32;
+        let res = render_cdp_motion_span(
+            &mut sess,
+            &ffmpeg_bin,
+            &silent_video_path,
+            0.0,
+            safe_dur,
+            safe_fps,
+            out_w,
+            out_h,
             codec_name,
-            "-b:v",
             bitrate,
-            "-color_range",
-            "tv",
-            "-colorspace",
-            "bt709",
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-            "-movflags",
-            "+faststart",
-            silent_video_path.to_string_lossy().as_ref(),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+            &app,
+            &mut frame_cursor,
+            total_frames,
+        )
+        .await;
+        sess.close().await;
+        if let Err(e) = res {
+            let _ = tokio::fs::remove_dir_all(&work_dir).await;
+            return Err(e);
+        }
+    } else {
+        // True Hybrid v2 Export: interleave native FFmpeg camera footage segments + CDP Motion spans!
+        enum TimelinePart {
+            Motion(f64, f64),
+            Footage(HyperframeFootageSegment),
+        }
 
-    #[cfg(target_os = "windows")]
-    ff_cmd.creation_flags(0x0800_0000);
+        let mut parts: Vec<TimelinePart> = Vec::new();
+        let mut cursor = 0.0_f64;
+        for fseg in valid_footage {
+            let st = fseg.start_sec.clamp(cursor, safe_dur);
+            let en = fseg.end_sec.clamp(st, safe_dur);
+            if st - cursor >= 0.08 {
+                parts.push(TimelinePart::Motion(cursor, st));
+            }
+            if en - st >= 0.1 {
+                parts.push(TimelinePart::Footage(HyperframeFootageSegment {
+                    start_sec: st,
+                    end_sec: en,
+                    ..fseg
+                }));
+                cursor = en;
+            }
+        }
+        if safe_dur - cursor >= 0.08 {
+            parts.push(TimelinePart::Motion(cursor, safe_dur));
+        }
 
-    let mut ff_child = ff_cmd
-        .spawn()
-        .map_err(|e| format!("Gagal memulai encoder FFmpeg: {e}"))?;
-    let mut ff_stdin = ff_child
-        .stdin
-        .take()
-        .ok_or_else(|| "Gagal membuka stdin FFmpeg.".to_string())?;
+        let needs_cdp = parts.iter().any(|p| matches!(p, TimelinePart::Motion(_, _)));
+        let mut maybe_sess = if needs_cdp {
+            Some(CdpSession::launch(req.html, 1080, 1920, capture_scale).await?)
+        } else {
+            None
+        };
 
-    let mut pipe_err: Option<String> = None;
-    for fidx in 0..total_frames {
-        let t_sec = (fidx as f64) / (safe_fps as f64);
-        match sess.render_and_capture_jpeg(t_sec, 92).await {
-            Ok(jpg) => {
-                if let Err(e) = ff_stdin.write_all(&jpg).await {
-                    pipe_err = Some(format!("FFmpeg pipe write gagal di frame {fidx}: {e}"));
-                    break;
+        let mut seg_paths: Vec<PathBuf> = Vec::with_capacity(parts.len());
+        let mut frame_cursor = 0u32;
+        let mut hybrid_err: Option<String> = None;
+
+        for (pidx, part) in parts.into_iter().enumerate() {
+            let seg_mp4 = work_dir.join(format!("seg_{pidx:03}.mp4"));
+            match part {
+                TimelinePart::Motion(st, en) => {
+                    if let Some(ref mut sess) = maybe_sess {
+                        if let Err(e) = render_cdp_motion_span(
+                            sess,
+                            &ffmpeg_bin,
+                            &seg_mp4,
+                            st,
+                            en,
+                            safe_fps,
+                            out_w,
+                            out_h,
+                            codec_name,
+                            bitrate,
+                            &app,
+                            &mut frame_cursor,
+                            total_frames,
+                        )
+                        .await
+                        {
+                            hybrid_err = Some(e);
+                            break;
+                        }
+                        seg_paths.push(seg_mp4);
+                    }
+                }
+                TimelinePart::Footage(fseg) => {
+                    let ass_file = work_dir.join(format!("seg_{pidx:03}.ass"));
+                    let _ = app.emit(
+                        "export-progress",
+                        ExportProgressEvent {
+                            stage: "encoding".to_string(),
+                            percent: 5.0
+                                + ((frame_cursor as f64) / (total_frames.max(1) as f64)).min(0.95)
+                                    * 80.0,
+                            message: "Memotong & menyatukan klip kamera B-Roll...".to_string(),
+                        },
+                    );
+                    if let Err(e) = render_footage_segment_ffmpeg(
+                        &ffmpeg_bin,
+                        &fseg,
+                        &seg_mp4,
+                        &ass_file,
+                        out_w,
+                        out_h,
+                        safe_fps,
+                        codec_name,
+                        bitrate,
+                    )
+                    .await
+                    {
+                        hybrid_err = Some(e);
+                        break;
+                    }
+                    let f_frames = (((fseg.end_sec - fseg.start_sec) * (safe_fps as f64)).round()
+                        as u32)
+                        .max(1);
+                    frame_cursor = frame_cursor.saturating_add(f_frames);
+                    seg_paths.push(seg_mp4);
                 }
             }
-            Err(e) => {
-                pipe_err = Some(e);
-                break;
-            }
         }
-        if fidx % 12 == 0 || fidx + 1 == total_frames {
-            let pct = 5.0 + ((fidx + 1) as f64 / (total_frames as f64)) * 80.0;
-            let _ = app.emit(
-                "export-progress",
-                ExportProgressEvent {
-                    stage: "encoding".to_string(),
-                    percent: pct,
-                    message: format!(
-                        "Memproses video ({:.0}%)...",
-                        ((fidx + 1) as f64 / (total_frames as f64)) * 100.0
-                    ),
-                },
-            );
+
+        if let Some(sess) = maybe_sess {
+            sess.close().await;
         }
-    }
+        if let Some(err) = hybrid_err {
+            let _ = tokio::fs::remove_dir_all(&work_dir).await;
+            return Err(err);
+        }
 
-    drop(ff_stdin);
-    sess.close().await;
+        // Lossless concat stitch of all normalized segments
+        let concat_list = work_dir.join("concat.txt");
+        let list_body: String = seg_paths
+            .iter()
+            .map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''")))
+            .collect();
+        tokio::fs::write(&concat_list, list_body)
+            .await
+            .map_err(|e| format!("Gagal menulis daftar segmen concat: {e}"))?;
 
-    let ff_out = ff_child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("Gagal menunggu proses FFmpeg: {e}"))?;
+        let mut concat_cmd = Command::new(&ffmpeg_bin);
+        concat_cmd
+            .args([
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                concat_list.to_string_lossy().as_ref(),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                silent_video_path.to_string_lossy().as_ref(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        concat_cmd.creation_flags(0x0800_0000);
 
-    if let Some(err) = pipe_err {
-        let stderr = String::from_utf8_lossy(&ff_out.stderr);
-        let _ = tokio::fs::remove_dir_all(&work_dir).await;
-        return Err(format!("{err}\n{stderr}"));
-    }
-    if !ff_out.status.success() {
-        let stderr = String::from_utf8_lossy(&ff_out.stderr);
-        let _ = tokio::fs::remove_dir_all(&work_dir).await;
-        return Err(format!("Encoding H.264 HyperFrames gagal: {stderr}"));
+        let concat_out = concat_cmd
+            .output()
+            .await
+            .map_err(|e| format!("Gagal menggabungkan segmen Hybrid: {e}"))?;
+        if !concat_out.status.success() {
+            let stderr = String::from_utf8_lossy(&concat_out.stderr);
+            let _ = tokio::fs::remove_dir_all(&work_dir).await;
+            return Err(format!("Penggabungan segmen Hybrid gagal: {stderr}"));
+        }
     }
 
     // Mux with Synkcut's exact Neural TTS + BGM auto-ducking + SFX audio graph via atomic temp output!
@@ -758,6 +1218,154 @@ mod tests {
             assert!(s3_resp.status().is_success());
             let s3_txt = s3_resp.text().await.unwrap();
             assert!(s3_txt.contains("createStudioWorld"));
+        });
+    }
+
+    #[test]
+    fn test_hybrid_footage_segment_and_concat_export() {
+        let ffmpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join("ffmpeg-x86_64-pc-windows-msvc.exe");
+        if !ffmpeg.is_file() {
+            return;
+        }
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        rt.block_on(async {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let tmp = std::env::temp_dir().join(format!("synkcut_hybrid_test_{stamp}"));
+            std::fs::create_dir_all(&tmp).unwrap();
+            let raw_broll = tmp.join("broll_camera.mp4");
+            let seg1 = tmp.join("seg_000.mp4");
+            let seg2 = tmp.join("seg_001.mp4");
+            let ass1 = tmp.join("seg_000.ass");
+            let ass2 = tmp.join("seg_001.ass");
+            let stitched = tmp.join("hybrid_out.mp4");
+
+            // Generate a 3-second landscape 1280x720 raw camera B-Roll clip
+            let gen = Command::new(&ffmpeg)
+                .args([
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=duration=3:size=1280x720:rate=30",
+                    "-c:v",
+                    "h264_mf",
+                    "-pix_fmt",
+                    "yuv420p",
+                    raw_broll.to_string_lossy().as_ref(),
+                ])
+                .output()
+                .await
+                .expect("create broll_camera.mp4");
+            assert!(gen.status.success());
+
+            let fseg1 = HyperframeFootageSegment {
+                start_sec: 0.0,
+                end_sec: 1.5,
+                media_path: raw_broll.to_string_lossy().to_string(),
+                trim_start_sec: 0.3,
+                secondary_path: None,
+                motion_preset: Some("zoom_punch".to_string()),
+                caption_text: Some("Tes B-Roll Kamera Mentah".to_string()),
+                words: vec![
+                    HyperframeSegmentWord { word: "Tes".into(), start_sec: 0.0, end_sec: 0.4 },
+                    HyperframeSegmentWord { word: "B-Roll".into(), start_sec: 0.4, end_sec: 0.9 },
+                    HyperframeSegmentWord { word: "Kamera".into(), start_sec: 0.9, end_sec: 1.5 },
+                ],
+            };
+            render_footage_segment_ffmpeg(
+                &ffmpeg,
+                &fseg1,
+                &seg1,
+                &ass1,
+                720,
+                1280,
+                30,
+                "h264_mf",
+                "4500k",
+            )
+            .await
+            .expect("render footage segment 1");
+
+            // Also test Split-Screen (primary + secondary clip stacked 9:16!)
+            let fseg2 = HyperframeFootageSegment {
+                start_sec: 1.5,
+                end_sec: 2.8,
+                media_path: raw_broll.to_string_lossy().to_string(),
+                trim_start_sec: 1.0,
+                secondary_path: Some(raw_broll.to_string_lossy().to_string()),
+                motion_preset: Some("smooth_ken_burns".to_string()),
+                caption_text: Some("Split Screen B-Roll".to_string()),
+                words: vec![],
+            };
+            render_footage_segment_ffmpeg(
+                &ffmpeg,
+                &fseg2,
+                &seg2,
+                &ass2,
+                720,
+                1280,
+                30,
+                "h264_mf",
+                "4500k",
+            )
+            .await
+            .expect("render split-screen footage segment 2");
+
+            let concat_txt = tmp.join("concat.txt");
+            std::fs::write(
+                &concat_txt,
+                format!(
+                    "file '{}'\nfile '{}'\n",
+                    seg1.to_string_lossy().replace('\'', "'\\''"),
+                    seg2.to_string_lossy().replace('\'', "'\\''")
+                ),
+            )
+            .unwrap();
+
+            let cat = Command::new(&ffmpeg)
+                .args([
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    concat_txt.to_string_lossy().as_ref(),
+                    "-c",
+                    "copy",
+                    stitched.to_string_lossy().as_ref(),
+                ])
+                .output()
+                .await
+                .expect("concat hybrid");
+            assert!(cat.status.success());
+
+            // Verify 0 decode errors on final stitched hybrid MP4
+            let verify = Command::new(&ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-i",
+                    stitched.to_string_lossy().as_ref(),
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .output()
+                .await
+                .expect("verify hybrid mp4");
+            assert!(verify.status.success());
+            assert!(
+                String::from_utf8_lossy(&verify.stderr).trim().is_empty(),
+                "hybrid stitched MP4 must have 0 decode errors"
+            );
+
+            let _ = std::fs::remove_dir_all(&tmp);
         });
     }
 }
