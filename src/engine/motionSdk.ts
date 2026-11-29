@@ -1140,22 +1140,12 @@ export function createMotionSdk(state: BeatRenderState) {
       let cursorY = topY + dy;
       if (opts.eyebrow && opts.eyebrow.trim()) {
         const label = opts.eyebrow.trim().toUpperCase();
-        ctx.font = font("mono", 800, 22 * st.u);
-        const tw = ctx.measureText(label).width;
-        const pw = Math.min(st.width * 0.82, tw + 44 * st.u);
-        const ph = 42 * st.u;
-        ctx.fillStyle = withAlpha(P.accentPrimary, design.isLight ? 0.16 : 0.18);
-        drawRoundRect(ctx, st.width / 2 - pw / 2, cursorY, pw, ph, ph / 2);
-        ctx.fill();
-        ctx.strokeStyle = withAlpha(P.accentPrimary, 0.55);
-        ctx.lineWidth = 2 * st.u;
-        ctx.stroke();
-
-        ctx.fillStyle = design.isLight ? P.textPrimary : P.accentPrimary;
+        ctx.font = font("mono", 700, 21 * st.u);
+        ctx.fillStyle = design.isLight ? P.textSecondary : P.accentPrimary;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(label, st.width / 2, cursorY + ph / 2 + 1 * st.u, pw - 24 * st.u);
-        cursorY += ph + 24 * st.u;
+        ctx.fillText(label, st.width / 2, cursorY + 14 * st.u, st.width * 0.82);
+        cursorY += 38 * st.u;
       }
 
       const rawTitle = String(opts.title || "").trim();
@@ -1661,7 +1651,7 @@ export function createMotionSdk(state: BeatRenderState) {
       ctx.restore();
     },
 
-    /** Animated System / Pipeline Node Flow with glowing signal pulses traveling between nodes */
+    /** Animated System / Pipeline Node Flow with guaranteed non-overlapping rows & safe bottom bound */
     drawNodeFlow(
       ctx: CanvasRenderingContext2D,
       st: BeatRenderState,
@@ -1674,80 +1664,111 @@ export function createMotionSdk(state: BeatRenderState) {
     ) {
       const nodes = Array.isArray(opts.nodes) ? opts.nodes.slice(0, 4) : [];
       if (nodes.length === 0) return;
-      const baseY = opts.y ?? st.height * 0.245;
-      const totalH = opts.h ?? st.height * 0.44;
-      const cardW = st.width * 0.82;
+
+      // Safe vertical zone: keep clear of top header (~0.22H) and bottom subtitle (~0.74H)
+      const safeTop = st.height * 0.22;
+      const safeBottom = st.height * 0.72;
+      const gap = (nodes.length >= 4 ? 22 : 28) * st.u;
+      const minNodeH = 96 * st.u;
+      const minTotalH = nodes.length * minNodeH + gap * Math.max(0, nodes.length - 1);
+      const requestedH = opts.h ?? st.height * 0.44;
+      const totalH = Math.min(safeBottom - safeTop, Math.max(minTotalH, requestedH));
+      let baseY = opts.y ?? st.height * 0.25;
+      if (baseY + totalH > safeBottom) {
+        baseY = Math.max(safeTop, safeBottom - totalH);
+      }
+
+      const cardW = st.width * 0.84;
       const x = (st.width - cardW) / 2;
-      const gap = 36 * st.u;
-      const nodeH = Math.min(118 * st.u, (totalH - gap * (nodes.length - 1)) / nodes.length);
+      const nodeH = Math.min(
+        124 * st.u,
+        Math.max(84 * st.u, (totalH - gap * Math.max(0, nodes.length - 1)) / nodes.length)
+      );
       const pulseP = clamp(opts.activeProgress ?? st.progress);
 
       ctx.save();
       nodes.forEach((node, idx) => {
         const sp = stagger(idx, 5, st.frame, st.fps, { stiffness: 190, damping: 18 });
-        const ny = baseY + idx * (nodeH + gap) + (1 - sp) * 26 * st.u;
+        const ny = baseY + idx * (nodeH + gap) + (1 - sp) * 24 * st.u;
         const accent = node.accent || (idx === nodes.length - 1 ? P.accentSecondary : P.accentPrimary);
         const isLit = pulseP * nodes.length >= idx;
 
-        // Connector line + traveling glowing pulse dot to next node
+        // Connector line + traveling pulse dot to next node
         if (idx < nodes.length - 1) {
           const lx = st.width / 2;
           const y1 = ny + nodeH;
           const y2 = ny + nodeH + gap;
           ctx.strokeStyle = withAlpha(accent, isLit ? 0.85 : 0.28);
-          ctx.lineWidth = 4 * st.u;
+          ctx.lineWidth = 3.5 * st.u;
           ctx.beginPath();
           ctx.moveTo(lx, y1);
           ctx.lineTo(lx, y2);
           ctx.stroke();
 
-          const segP = ((st.timeMs / 900 + idx * 0.33) % 1);
+          const segP = (st.timeMs / 900 + idx * 0.33) % 1;
           const py = lerp(y1 + 4 * st.u, y2 - 4 * st.u, segP);
           ctx.fillStyle = accent;
           ctx.beginPath();
-          ctx.arc(lx, py, 7 * st.u, 0, Math.PI * 2);
+          ctx.arc(lx, py, 6 * st.u, 0, Math.PI * 2);
           ctx.fill();
         }
 
         // Node card
         ctx.save();
         ctx.globalAlpha = clamp(sp * 1.4, 0, 1);
-        ctx.fillStyle = isLit ? withAlpha(accent, design.isLight ? 0.12 : 0.15) : P.surfaceBg;
-        drawRoundRect(ctx, x, ny, cardW, nodeH, 22 * st.u);
+        ctx.fillStyle = isLit ? withAlpha(accent, design.isLight ? 0.1 : 0.14) : P.surfaceBg;
+        drawRoundRect(ctx, x, ny, cardW, nodeH, 20 * st.u);
         ctx.fill();
         ctx.strokeStyle = isLit ? accent : P.surfaceBorder;
-        ctx.lineWidth = (isLit ? 3 : 2) * st.u;
+        ctx.lineWidth = (isLit ? 2.5 : 2) * st.u;
         ctx.stroke();
 
-        // Step badge circle
-        const bx = x + 46 * st.u;
+        // Clip interior so text never bleeds outside card border
+        drawRoundRect(ctx, x, ny, cardW, nodeH, 20 * st.u);
+        ctx.clip();
+
+        // Step badge circle scaled safely inside nodeH
+        const badgeR = Math.min(22 * st.u, nodeH * 0.26);
+        const bx = x + 36 * st.u + badgeR * 0.4;
         const by = ny + nodeH / 2;
         ctx.fillStyle = accent;
         ctx.beginPath();
-        ctx.arc(bx, by, 24 * st.u, 0, Math.PI * 2);
+        ctx.arc(bx, by, badgeR, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = P.accentInk || "#0B0F17";
-        ctx.font = font("mono", 900, 24 * st.u);
+        ctx.font = font("mono", 900, Math.round(badgeR * 1.05));
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(String(idx + 1), bx, by + 1 * st.u);
 
-        // Text
+        // Text with guaranteed vertical separation
+        const textX = bx + badgeR + 22 * st.u;
+        const maxTextW = Math.max(120 * st.u, x + cardW - textX - 24 * st.u);
+        const hasSub = Boolean(node.sub && node.sub.trim() && nodeH >= 78 * st.u);
+        const titleSize = Math.min(28 * st.u, Math.max(21 * st.u, nodeH * 0.26));
+        const subSize = Math.min(20 * st.u, Math.max(16 * st.u, nodeH * 0.19));
+
         ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
         ctx.fillStyle = P.textPrimary;
-        ctx.font = font("heading", 800, 30 * st.u);
-        ctx.fillText(node.label, x + 90 * st.u, node.sub ? by - 14 * st.u : by, cardW - 116 * st.u);
-        if (node.sub) {
+        ctx.font = font("heading", 800, titleSize);
+        ctx.fillText(
+          node.label,
+          textX,
+          hasSub ? ny + nodeH * 0.35 : by,
+          maxTextW
+        );
+        if (hasSub && node.sub) {
           ctx.fillStyle = P.textSecondary;
-          ctx.font = font("body", 600, 22 * st.u);
-          ctx.fillText(node.sub, x + 90 * st.u, by + 18 * st.u, cardW - 116 * st.u);
+          ctx.font = font("body", 600, subSize);
+          ctx.fillText(node.sub, textX, ny + nodeH * 0.69, maxTextW);
         }
         ctx.restore();
       });
       ctx.restore();
     },
 
-    /** 2x2 Bento Metric Grid for dense multi-point data storytelling */
+    /** 2x2 Bento Metric Grid with guaranteed non-overlapping slots & safe subtitle clearance */
     drawMetricGrid(
       ctx: CanvasRenderingContext2D,
       st: BeatRenderState,
@@ -1759,15 +1780,27 @@ export function createMotionSdk(state: BeatRenderState) {
     ) {
       const items = Array.isArray(opts.items) ? opts.items.slice(0, 4) : [];
       if (items.length === 0) return;
+
       const totalW = st.width * 0.86;
-      const totalH = opts.h ?? st.height * 0.41;
-      const startX = (st.width - totalW) / 2;
-      const baseY = opts.y ?? st.height * 0.255;
       const gap = 20 * st.u;
       const cols = items.length <= 2 ? 1 : 2;
       const rows = Math.ceil(items.length / cols);
+
+      // Safe vertical clearance so cards NEVER collide with bottom kinetic caption (~0.74H)
+      const safeTop = st.height * 0.22;
+      const safeBottom = st.height * 0.72;
+      const minCellH = 162 * st.u;
+      const minTotalH = rows * minCellH + gap * Math.max(0, rows - 1);
+      const requestedH = opts.h ?? st.height * 0.38;
+      const totalH = Math.min(safeBottom - safeTop, Math.max(minTotalH, requestedH));
+      let baseY = opts.y ?? st.height * 0.26;
+      if (baseY + totalH > safeBottom) {
+        baseY = Math.max(safeTop, safeBottom - totalH);
+      }
+
+      const startX = (st.width - totalW) / 2;
       const cellW = (totalW - gap * (cols - 1)) / cols;
-      const cellH = (totalH - gap * (rows - 1)) / rows;
+      const cellH = Math.max(132 * st.u, (totalH - gap * Math.max(0, rows - 1)) / rows);
 
       ctx.save();
       items.forEach((it, idx) => {
@@ -1775,38 +1808,61 @@ export function createMotionSdk(state: BeatRenderState) {
         const col = idx % cols;
         const row = Math.floor(idx / cols);
         const cx = startX + col * (cellW + gap);
-        const cy = baseY + row * (cellH + gap) + (1 - sp) * 26 * st.u;
+        const cy = baseY + row * (cellH + gap) + (1 - sp) * 24 * st.u;
         const accent = it.accent || (idx % 2 === 0 ? P.accentPrimary : P.accentSecondary);
 
         ctx.save();
         ctx.globalAlpha = clamp(sp * 1.4, 0, 1);
         ctx.fillStyle = P.surfaceBg;
-        drawRoundRect(ctx, cx, cy, cellW, cellH, 24 * st.u);
+        drawRoundRect(ctx, cx, cy, cellW, cellH, 22 * st.u);
         ctx.fill();
         ctx.strokeStyle = withAlpha(accent, 0.45);
         ctx.lineWidth = 2 * st.u;
         ctx.stroke();
 
-        // Accent bar
+        // Clip interior so text never overflows card
+        drawRoundRect(ctx, cx, cy, cellW, cellH, 22 * st.u);
+        ctx.clip();
+
+        const padX = 22 * st.u;
+        const innerW = Math.max(80 * st.u, cellW - padX * 2);
+
+        // Top accent bar
+        const barY = cy + 16 * st.u;
         ctx.fillStyle = accent;
-        drawRoundRect(ctx, cx + 24 * st.u, cy + 20 * st.u, 48 * st.u, 6 * st.u, 3 * st.u);
+        drawRoundRect(ctx, cx + padX, barY, 44 * st.u, 5 * st.u, 2.5 * st.u);
         ctx.fill();
 
+        // Label slot (top)
+        const labelY = barY + 14 * st.u;
+        const labelSize = 18 * st.u;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
         ctx.fillStyle = P.textSecondary;
-        ctx.font = font("mono", 700, 20 * st.u);
-        ctx.fillText(it.label.toUpperCase(), cx + 24 * st.u, cy + 40 * st.u, cellW - 48 * st.u);
+        ctx.font = font("mono", 700, labelSize);
+        ctx.fillText(it.label.toUpperCase(), cx + padX, labelY, innerW);
 
-        const vSize = fitText(ctx, it.value, cellW - 48 * st.u, 60 * st.u, 32 * st.u, resolveDesignFont(design, "display"), 900);
+        // Value slot (middle — strictly below label, sized to leave room for sub)
+        const valueY = labelY + labelSize + 10 * st.u;
+        const hasSub = Boolean(it.sub && it.sub.trim());
+        const subReserve = hasSub ? 38 * st.u : 14 * st.u;
+        const maxValH = Math.max(28 * st.u, cy + cellH - valueY - subReserve);
+        const vSize = Math.min(
+          maxValH,
+          fitText(ctx, it.value, innerW, 52 * st.u, 26 * st.u, resolveDesignFont(design, "display"), 900)
+        );
         ctx.fillStyle = accent;
         ctx.font = font("display", 900, vSize);
-        ctx.fillText(it.value, cx + 24 * st.u, cy + 76 * st.u, cellW - 48 * st.u);
+        ctx.fillText(it.value, cx + padX, valueY, innerW);
 
-        if (it.sub) {
-          ctx.fillStyle = P.textPrimary;
-          ctx.font = font("body", 600, 22 * st.u);
-          ctx.fillText(it.sub, cx + 24 * st.u, cy + cellH - 46 * st.u, cellW - 48 * st.u);
+        // Subtext slot (strictly below valueY + vSize + 8*u, NEVER overlapping value!)
+        if (hasSub && it.sub) {
+          const subY = Math.max(valueY + vSize + 8 * st.u, cy + cellH - 34 * st.u);
+          if (subY + 18 * st.u <= cy + cellH - 8 * st.u) {
+            ctx.fillStyle = P.textSecondary;
+            ctx.font = font("body", 600, 19 * st.u);
+            ctx.fillText(it.sub, cx + padX, subY, innerW);
+          }
         }
         ctx.restore();
       });

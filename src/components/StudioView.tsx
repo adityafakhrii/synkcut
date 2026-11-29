@@ -27,6 +27,7 @@ import {
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Scissors,
   Shapes,
@@ -85,7 +86,11 @@ import { verifyAndRepairProjectBeats } from "../engine/freeformPipeline";
 import { buildRemotionProjectFiles } from "../engine/remotionExporter";
 import {
   aiCopilotPatch,
+  aiGenerate3dDiorama,
+  aiGenerateBeatCodes,
+  aiGenerateHyperframeVideo,
   aiPatchHyperframeVideo,
+  aiPlanStoryboard,
   captureHyperframePoster,
   checkSidecars,
   ensureAudioPackAsset,
@@ -95,21 +100,25 @@ import {
   getAudioPackCatalog,
   isTauriRuntime,
   listenExportProgress,
+  listenGenerationProgress,
   pickExportSavePath,
   pickLocalAudio,
   pickLocalVideo,
   pickLocalVideos,
   pickRemotionExportFolder,
   probeMedia,
+  resolveAutoRenderMedium,
   revealInExplorer,
   saveProject,
   toAssetUrl,
   type AudioPackCatalog,
   type ExportResult,
+  type FootageInputItem,
   type MediaProbeInfo,
   type SidecarStatus,
   type StyleReferenceResult,
 } from "../lib/tauriBridge";
+import { loadBrandKit } from "../lib/brandKit";
 import AiMotionEditor from "./AiMotionEditor";
 import AudioWaveformBar from "./AudioWaveformBar";
 import DesignReferencePanel from "./DesignReferencePanel";
@@ -233,6 +242,17 @@ export default function StudioView({
   // Clean 2-Column Lovable Workspace State
   const [showManualDrawer, setShowManualDrawer] = useState(initialManualOpen);
   const [manualTab, setManualTab] = useState<ManualDrawerTab>(initialManualTab);
+
+  // 1-Click Regenerate All Video Modal State (keeps voiceover, script & footage!)
+  const [showRegenModal, setShowRegenModal] = useState(false);
+  const [regenMedium, setRegenMedium] = useState<
+    "auto" | "interactive_editorial" | "hyperframe" | "3d_diorama" | "2d_freeform"
+  >("auto");
+  const [regenNote, setRegenNote] = useState("");
+  const [isRegeneratingAll, setIsRegeneratingAll] = useState(false);
+  const [regenStatusText, setRegenStatusText] = useState("");
+  const [regenError, setRegenError] = useState<string | null>(null);
+  const regenRunIdRef = useRef(0);
   const [studioStyleRef, setStudioStyleRef] = useState<StyleReferenceResult | null>(null);
   const [showStudioDesignEditor, setShowStudioDesignEditor] = useState(false);
   const [selectedSceneId, setSelectedSceneId] = useState<string>(() => {
@@ -2018,6 +2038,243 @@ export default function StudioView({
     await runDirectorInstruction(promptInput);
   }
 
+  /* ---------------- 1-Click Regenerate All Video (Keep Voiceover, Script & Clips) ---------------- */
+
+  async function handleRegenerateAllVideo() {
+    if (isRegeneratingAll) return;
+    if (!isTauriRuntime() || !activeByokOk) {
+      setRegenError("Hubungkan kunci AI (BYOK) di Pengaturan terlebih dahulu agar bisa generate ulang.");
+      return;
+    }
+    const fullScript = project.scenes
+      .map((s) => (s.text || "").trim())
+      .filter(Boolean)
+      .join(" ");
+    if (!fullScript) {
+      setRegenError("Naskah di timeline masih kosong.");
+      return;
+    }
+
+    const myRunId = ++regenRunIdRef.current;
+    const before = project;
+    setIsPlaying(false);
+    setRegenError(null);
+    setIsRegeneratingAll(true);
+    setRegenStatusText("Merancang ulang alur visual dari naskah...");
+
+    let unlistenProgress: (() => void) | null = null;
+    try {
+      unlistenProgress = await listenGenerationProgress((msg) => {
+        if (regenRunIdRef.current === myRunId) setRegenStatusText(msg);
+      });
+
+      const durMs = Math.max(4000, getProjectDurationMs(before));
+      const words = before.voiceover.words.length > 0
+        ? before.voiceover.words
+        : rebuildWordsFromScenes(before);
+      const customDesign = before.globalStyle.customDesign ?? before.styleReference?.customDesign ?? null;
+      const notePrompt = regenNote.trim();
+      const combinedPrompt = notePrompt
+        ? `${before.meta.name}. Instruksi revisi visual: ${notePrompt}`
+        : before.meta.name;
+
+      // Collect existing footage clips so hybrid projects keep their camera clips!
+      const clipSet = new Map<string, FootageInputItem>();
+      for (const lib of before.footageLibrary ?? []) {
+        if (lib.path) {
+          clipSet.set(lib.path, {
+            path: lib.path,
+            fileName: lib.fileName,
+            durationMs: lib.durationMs,
+            thumbnails: [],
+          });
+        }
+      }
+      for (const sc of before.scenes) {
+        if (sc.media?.path && !clipSet.has(sc.media.path)) {
+          clipSet.set(sc.media.path, {
+            path: sc.media.path,
+            fileName: sc.media.path.split(/[\\/]/).pop() || "clip.mp4",
+            durationMs: clipProbes[sc.media.path]?.durationMs ?? 10000,
+            thumbnails: [],
+          });
+        }
+      }
+      const existingFootage = Array.from(clipSet.values());
+      const visualMode: "motion" | "hybrid" = existingFootage.length > 0 ? "hybrid" : "motion";
+
+      const planned = await aiPlanStoryboard({
+        projectTitle: before.meta.name || "Video Baru",
+        format: before.meta.format,
+        fullScript,
+        userPrompt: combinedPrompt,
+        durationMs: durMs,
+        words,
+        customDesign,
+        styleReference: before.styleReference ?? null,
+      });
+      if (regenRunIdRef.current !== myRunId) return;
+
+      const styleRefCompat: StyleReferenceResult | null =
+        before.styleReference && customDesign
+          ? {
+              sourceType: before.styleReference.sourceType,
+              url: before.styleReference.url ?? null,
+              title: before.styleReference.title || before.meta.name,
+              thumbnails: before.styleReference.thumbnails ?? [],
+              styleDnaSummary: before.styleReference.styleDnaSummary ?? "",
+              logoDataUrl: before.styleReference.logoDataUrl ?? null,
+              brandHeadings: before.styleReference.brandHeadings,
+              brandColors: before.styleReference.brandColors,
+              suggestedCaption: before.globalStyle.captionPreset,
+              suggestedTheme: "carbon",
+              suggestedAccent: before.globalStyle.accentColor,
+              suggestedEngines: ["custom_code"],
+              layerUsed: "studio_saved",
+              customDesign,
+            }
+          : null;
+
+      const targetMedium = resolveAutoRenderMedium({
+        preference: regenMedium,
+        styleRef: styleRefCompat,
+        aiRecommendedMedium: planned.recommendedMedium ?? null,
+        topicOrScript: `${combinedPrompt} ${fullScript}`,
+      });
+      const effectiveDesign = customDesign ?? planned.autoDesign ?? null;
+      const bk = loadBrandKit();
+
+      let rawNext: SynkcutProject;
+      if (targetMedium === "interactive_editorial" || targetMedium === "hyperframe") {
+        const isEditorial = targetMedium === "interactive_editorial";
+        setRegenStatusText(
+          isEditorial
+            ? "Merancang ulang Editorial Interaktif (kartu UI + maskot)..."
+            : "Merancang ulang Sinematik 3D & tata letak..."
+        );
+        rawNext = await aiGenerateHyperframeVideo({
+          projectTitle: before.meta.name || "Video Baru",
+          format: before.meta.format,
+          userPrompt: combinedPrompt,
+          visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
+          visualMode,
+          footage: existingFootage,
+          beats: planned.beats,
+          words,
+          customDesign: effectiveDesign,
+          styleReference: before.styleReference ?? null,
+          audioPath: audioPath ?? before.voiceover.audioPath ?? null,
+          audioSource: before.voiceover.source,
+          trimSilence: before.voiceover.trimSilence,
+          captionPreset: before.globalStyle.captionPreset,
+          accentColor: before.globalStyle.accentColor,
+          bgmPreset: before.globalStyle.bgm.preset,
+          autoDucking: before.globalStyle.bgm.autoDucking,
+          autoSfx: true,
+          brandHandle: bk.handle,
+          brandTitle: bk.badgeTitle,
+          brandSubtitle: bk.badgeSubtitle,
+          showBrandBadge: bk.showBadge,
+        });
+      } else if (targetMedium === "3d_diorama" && visualMode === "motion") {
+        setRegenStatusText("Membangun ulang animasi 3D...");
+        rawNext = await aiGenerate3dDiorama({
+          projectTitle: before.meta.name || "Video Baru",
+          format: before.meta.format,
+          userPrompt: combinedPrompt,
+          beats: planned.beats,
+          words,
+          customDesign: effectiveDesign,
+          styleReference: before.styleReference ?? null,
+          audioPath: audioPath ?? before.voiceover.audioPath ?? null,
+          audioSource: before.voiceover.source,
+          trimSilence: before.voiceover.trimSilence,
+          captionPreset: before.globalStyle.captionPreset,
+          accentColor: before.globalStyle.accentColor,
+          bgmPreset: before.globalStyle.bgm.preset,
+          autoDucking: before.globalStyle.bgm.autoDucking,
+          autoSfx: true,
+        });
+      } else {
+        setRegenStatusText(`Menggambar ulang animasi untuk ${planned.beats.length} adegan...`);
+        rawNext = await aiGenerateBeatCodes({
+          projectTitle: before.meta.name || "Video Baru",
+          format: before.meta.format,
+          userPrompt: combinedPrompt,
+          beats: planned.beats,
+          words,
+          customDesign: effectiveDesign,
+          styleReference: before.styleReference ?? null,
+          audioPath: audioPath ?? before.voiceover.audioPath ?? null,
+          audioSource: before.voiceover.source,
+          trimSilence: before.voiceover.trimSilence,
+          captionPreset: before.globalStyle.captionPreset,
+          accentColor: before.globalStyle.accentColor,
+          bgmPreset: before.globalStyle.bgm.preset,
+          autoDucking: before.globalStyle.bgm.autoDucking,
+          autoSfx: true,
+          footage: existingFootage,
+          visualMode,
+        });
+      }
+
+      if (regenRunIdRef.current !== myRunId) return;
+      setRegenStatusText("Memverifikasi hasil visual...");
+      const verified = await verifyAndRepairProjectBeats(rawNext, (msg) => {
+        if (regenRunIdRef.current === myRunId) setRegenStatusText(msg);
+      });
+      if (regenRunIdRef.current !== myRunId) return;
+
+      let finalProj: SynkcutProject = {
+        ...verified.project,
+        meta: {
+          ...verified.project.meta,
+          id: before.meta.id,
+          name: before.meta.name,
+          createdAt: before.meta.createdAt,
+          updatedAt: new Date().toISOString(),
+        },
+        footageLibrary:
+          existingFootage.length > 0 ? existingFootage : verified.project.footageLibrary,
+      };
+
+      if (isHyperframeProject(finalProj)) {
+        const freshPoster = await captureHyperframePoster({
+          html: buildPlayableHyperframeHtml(finalProj, "./vendor/"),
+          timeSec: 1.0,
+        });
+        if (freshPoster) {
+          finalProj = { ...finalProj, meta: { ...finalProj.meta, posterDataUrl: freshPoster } };
+        }
+      }
+
+      commitProjectChange(() => finalProj);
+      setCurrentTimeMs(0);
+      setSelectedSceneId(finalProj.scenes[0]?.id ?? null);
+      setShowRegenModal(false);
+      setRegenNote("");
+      pushDirectorMessage(
+        "assistant",
+        "Seluruh visual video sudah di-generate ulang sambil mempertahankan voiceover, naskah, dan klip kamu. Tekan Ctrl+Z kapan saja jika ingin kembali ke versi sebelumnya.",
+        {
+          changes: [`Generate ulang penuh (${targetMedium})`],
+          snapshotBefore: before,
+        }
+      );
+      showToast("Video selesai di-generate ulang");
+    } catch (err) {
+      if (regenRunIdRef.current === myRunId) {
+        setRegenError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (unlistenProgress) unlistenProgress();
+      if (regenRunIdRef.current === myRunId) {
+        setIsRegeneratingAll(false);
+        setRegenStatusText("");
+      }
+    }
+  }
+
   /* ---------------- Export Pipeline ---------------- */
 
   function handleCancelExport() {
@@ -2284,6 +2541,21 @@ export default function StudioView({
               <Redo2 className="h-3.5 w-3.5" />
             </button>
           </div>
+
+          {/* 1-Click Regenerate All Video inside Studio */}
+          <button
+            type="button"
+            onClick={() => {
+              setRegenError(null);
+              setShowRegenModal(true);
+            }}
+            disabled={isRegeneratingAll}
+            className="ui-btn-secondary inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            title="Generate ulang seluruh visual video tanpa mengulang dari langkah awal"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRegeneratingAll ? "animate-spin" : ""}`} />
+            <span className="hidden md:inline">Generate Ulang</span>
+          </button>
 
           {/* On-Demand Manual Tweaks Drawer Toggle (Hidden by default!) */}
           <button
@@ -4509,6 +4781,138 @@ export default function StudioView({
             >
               {JSON.stringify(project, null, 2)}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {/* 1-CLICK REGENERATE ALL VIDEO MODAL */}
+      {showRegenModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.55)" }}
+          onClick={() => {
+            if (!isRegeneratingAll) setShowRegenModal(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-xl shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              border: "1px solid var(--border-strong)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-center justify-between border-b px-4 py-3"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <RefreshCw className="h-4 w-4" style={{ color: "var(--accent)" }} />
+                Generate Ulang Seluruh Video
+              </div>
+              <button
+                type="button"
+                disabled={isRegeneratingAll}
+                onClick={() => setShowRegenModal(false)}
+                className="ui-btn-secondary flex h-7 w-7 items-center justify-center rounded disabled:opacity-40 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 p-4 text-xs">
+              <p className="leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Naskah, suara dubbing, dan klip kamera yang sudah ada tetap dipertahankan — hanya visual seluruh adegan yang dibuat ulang dari awal. Kamu tetap bisa tekan{" "}
+                <strong style={{ color: "var(--text-primary)" }}>Ctrl+Z</strong> untuk kembali ke versi sebelumnya.
+              </p>
+
+              <div className="space-y-1.5">
+                <label className="block font-semibold">Pendekatan Visual</label>
+                <select
+                  value={regenMedium}
+                  disabled={isRegeneratingAll}
+                  onChange={(e) => setRegenMedium(e.target.value as typeof regenMedium)}
+                  className="ui-input w-full rounded-md px-2.5 py-2 text-xs"
+                >
+                  <option value="auto">Otomatis (Ikuti Referensi &amp; Naskah)</option>
+                  <option value="interactive_editorial">Editorial Interaktif (Kartu UI + Maskot)</option>
+                  <option value="hyperframe">Sinematik 3D + Teks Editorial</option>
+                  <option value="3d_diorama">Animasi 3D</option>
+                  <option value="2d_freeform">Animasi 2D Kustom</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-semibold">Catatan Perubahan (Opsional)</label>
+                <textarea
+                  rows={2}
+                  disabled={isRegeneratingAll}
+                  value={regenNote}
+                  onChange={(e) => setRegenNote(e.target.value)}
+                  placeholder="Contoh: buat lebih minimalis, tema terang bersih, hindari kotak menumpuk..."
+                  className="ui-input w-full resize-none rounded-md p-2.5 text-xs leading-relaxed"
+                />
+              </div>
+
+              {isRegeneratingAll && (
+                <div
+                  className="flex items-center gap-2 rounded-lg p-3"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    border: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" style={{ color: "var(--accent)" }} />
+                  <span className="truncate font-medium">
+                    {regenStatusText || "Sedang membuat ulang visual video..."}
+                  </span>
+                </div>
+              )}
+
+              {regenError && (
+                <div
+                  className="rounded-lg p-2.5 text-xs"
+                  style={{
+                    backgroundColor: "var(--danger-soft)",
+                    border: "1px solid var(--danger)",
+                    color: "var(--danger)",
+                  }}
+                >
+                  {regenError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isRegeneratingAll) {
+                      regenRunIdRef.current += 1;
+                      setIsRegeneratingAll(false);
+                      setRegenStatusText("");
+                    } else {
+                      setShowRegenModal(false);
+                    }
+                  }}
+                  className="ui-btn-secondary h-8 rounded-md px-3 text-xs font-semibold cursor-pointer"
+                >
+                  {isRegeneratingAll ? "Hentikan" : "Batal"}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRegeneratingAll}
+                  onClick={handleRegenerateAllVideo}
+                  className="ui-btn-primary inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {isRegeneratingAll ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  {isRegeneratingAll ? "Sedang Generate..." : "Generate Ulang Sekarang"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
