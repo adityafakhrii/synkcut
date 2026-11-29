@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
+  Clapperboard,
   Film,
   Loader2,
   Pause,
   Play,
   RefreshCw,
-  Sparkles,
   Upload,
   Volume2,
-  Wand2,
   X,
 } from "lucide-react";
 import type {
@@ -580,21 +579,9 @@ export default function PreProductionReviewModal({
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
-                style={{
-                  backgroundColor: "var(--accent-soft)",
-                  color: "var(--accent)",
-                }}
-              >
-                <Sparkles className="h-3 w-3" />
-                Cek Naskah &amp; Suara
-              </span>
-              <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                Cek naskah, dengarkan sampel suara, &amp; lihat rencana visual sebelum video dibuat
-              </span>
-            </div>
+            <p className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+              Cek naskah, dengarkan sampel suara, &amp; lihat rencana visual sebelum render
+            </p>
             <input
               type="text"
               value={projectTitle}
@@ -693,7 +680,7 @@ export default function PreProductionReviewModal({
                 </h3>
                 {audioResult && (
                   <span
-                    className="rounded-full px-2 py-0.5 font-mono-num text-[10px] font-semibold"
+                    className="rounded px-2 py-0.5 font-mono-num text-[10px] font-semibold"
                     style={{
                       backgroundColor: "var(--accent-soft)",
                       color: "var(--accent)",
@@ -885,7 +872,7 @@ export default function PreProductionReviewModal({
                     {isPlanningBeats ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <Wand2 className="h-3 w-3" />
+                      <RefreshCw className="h-3 w-3" />
                     )}
                     Rancang Ulang
                   </button>
@@ -902,7 +889,7 @@ export default function PreProductionReviewModal({
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className="rounded-full px-2 py-0.5 font-semibold"
+                    className="rounded px-2 py-0.5 font-semibold"
                     style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
                   >
                     {resolvedMedium === "interactive_editorial"
@@ -1144,7 +1131,7 @@ export default function PreProductionReviewModal({
               {isGeneratingVideo ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Sparkles className="h-4 w-4" />
+                <Clapperboard className="h-4 w-4" />
               )}
               {isGeneratingVideo ? "Sedang Generate Video..." : "Setuju & Generate Video Sekarang"}
             </button>

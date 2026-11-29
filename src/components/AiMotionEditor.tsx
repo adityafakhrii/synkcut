@@ -217,7 +217,7 @@ export default function AiMotionEditor({ spec: rawSpec, sceneText, onChange }: A
             <span className="text-xs font-semibold">Animasi 3D</span>
             {spec.diorama3d?.verified && (
               <span
-                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
                 style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
               >
                 Visual Terverifikasi
@@ -274,7 +274,7 @@ export default function AiMotionEditor({ spec: rawSpec, sceneText, onChange }: A
             <span className="text-xs font-semibold">Mode Bebas AI (Tanpa Template)</span>
             {spec.customCode?.verified && (
               <span
-                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
                 style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
               >
                 {spec.customCode.verificationNote || "Lolos 4-Frame Check"}

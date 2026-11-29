@@ -7,7 +7,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
+  FileText,
   Film,
+  LayoutTemplate,
   Layers,
   Loader2,
   Mic,
@@ -15,12 +18,10 @@ import {
   Plus,
   Settings2,
   Shapes,
-  Sparkles,
   Square,
   Trash2,
   Upload,
   Volume2,
-  Wand2,
 } from "lucide-react";
 import {
   CONTENT_FORMAT_LABELS,
@@ -1211,8 +1212,8 @@ export default function WizardView({
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Generate 3 Opsi Hook & Script
+                      <FileText className="h-3.5 w-3.5" />
+                      Generate 3 Opsi Hook &amp; Script
                     </>
                   )}
                 </button>
@@ -1775,22 +1776,13 @@ export default function WizardView({
                   )}
                 </div>
 
-                {/* Right Column: Zero-Friction AI Auto-Director Card ("Terima Jadi") */}
+                {/* Right Column: Auto-Director Card (Zero AI-Slop Pill) */}
                 <div className="ui-panel rounded-xl p-5 lg:col-span-6 space-y-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
-                        style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        AI Auto-Director · Terima Jadi
-                      </span>
-                      <h2 className="mt-1.5 text-sm font-bold">2. Rencana Otomatis AI</h2>
-                      <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
-                        Semua gaya visual, transisi, subtitle, dan backsound sudah dipilihkan AI sesuai prompt &amp; referensi lo — tanpa perlu pusing atur template.
-                      </p>
-                    </div>
+                  <div>
+                    <h2 className="text-sm font-bold">2. Rencana Video Otomatis</h2>
+                    <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                      Gaya visual, transisi, subtitle, dan backsound disusun otomatis sesuai topik dan referensi — tinggal review atau langsung render.
+                    </p>
                   </div>
 
                   {/* Visual 2x2 Style Cards (ONLY for Motion/Hybrid!) */}
@@ -1804,7 +1796,7 @@ export default function WizardView({
                             label: "Editorial Interaktif",
                             tag: "Rekomendasi",
                             desc: "Kartu UI + kursor interaktif + maskot Kodi",
-                            Icon: Sparkles,
+                            Icon: LayoutTemplate,
                             bg: "linear-gradient(135deg, #EAEBE6 0%, #DFDFD8 100%)",
                             accent: "#EE4E1B",
                             ink: "#141413",
@@ -2120,7 +2112,7 @@ export default function WizardView({
                       onClick={() => handleAssembleProject()}
                       className="ui-btn-primary inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold cursor-pointer"
                     >
-                      <Wand2 className="h-3.5 w-3.5" />
+                      <Clapperboard className="h-3.5 w-3.5" />
                       Coba Lagi (Lanjutkan)
                     </button>
                     {failedOn3d && (
@@ -2237,7 +2229,7 @@ export default function WizardView({
                       </>
                     ) : (
                       <>
-                        <Wand2 className="h-4 w-4" />
+                        <Clapperboard className="h-4 w-4" />
                         {storyboardCheckpointRef.current ? "Lanjutkan Buat Video" : "Buat Video Sekarang"}
                       </>
                     )}

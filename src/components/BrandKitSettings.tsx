@@ -62,7 +62,7 @@ export default function BrandKitSettings() {
         <div className="flex items-center gap-2">
           {savedFeedback && (
             <span
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold"
               style={{ backgroundColor: "var(--success-soft)", color: "var(--success)" }}
             >
               <Check className="h-3.5 w-3.5" />

@@ -4,9 +4,9 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Layers,
   Loader2,
   Plus,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import type { MotionSkillInfo } from "../types/scene";
@@ -116,11 +116,11 @@ export default function MotionSkillsSettings() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold">
-              <Sparkles className="h-4 w-4" style={{ color: "var(--accent)" }} />
-              Motion Skills Brain ({enabledCount}/{skills.length} aktif)
+              <Layers className="h-4 w-4" style={{ color: "var(--accent)" }} />
+              Gaya &amp; Aturan Animasi ({enabledCount}/{skills.length} aktif)
             </h2>
             <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-              AI Director otomatis memilih skill terbaik per beat untuk menghasilkan animasi kode bebas tanpa template (berbasis LottieFiles Motion Craft, Disney 12 Principles, iart-ai/motion-skills, & SkillDB).
+              Pengarah visual otomatis memilih aturan animasi terbaik per adegan tanpa perlu atur template manual.
             </p>
           </div>
           <button
@@ -167,7 +167,7 @@ export default function MotionSkillsSettings() {
                 type="button"
                 disabled={isImporting}
                 onClick={() => handleImportUrl(s.url)}
-                className="rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer"
+                className="rounded-md px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-panel)",
                   border: "1px solid var(--border-subtle)",

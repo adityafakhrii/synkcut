@@ -2246,15 +2246,15 @@ export default function StudioView({
             <button
               type="button"
               onClick={() => setShowGenBadge(false)}
-              className="hidden shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold lg:inline-flex cursor-pointer"
+              className="hidden shrink-0 items-center gap-1.5 rounded-md px-2.5 py-0.5 text-[11px] font-medium lg:inline-flex cursor-pointer"
               style={{
-                backgroundColor: "var(--accent-soft)",
-                color: "var(--accent)",
-                border: "1px solid var(--accent)",
+                backgroundColor: "var(--bg-elevated)",
+                color: "var(--text-secondary)",
+                border: "1px solid var(--border-subtle)",
               }}
               title="Klik untuk menutup info waktu generate"
             >
-              <Check className="h-3 w-3" />
+              <Check className="h-3 w-3" style={{ color: "var(--success)" }} />
               Selesai dalam {formatGenerationDuration(generationDurationMs)}
             </button>
           )}
@@ -2616,7 +2616,7 @@ export default function StudioView({
               <div className="pointer-events-auto flex min-w-0 max-w-[54%] items-center gap-2">
                 {activeScene && (
                   <span
-                    className="inline-flex min-w-0 max-w-full items-center gap-1.5 truncate rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm"
+                    className="inline-flex min-w-0 max-w-full items-center gap-1.5 truncate rounded-md px-2.5 py-1 text-xs font-semibold shadow-sm"
                     style={{
                       backgroundColor: "var(--bg-panel)",
                       border: "1px solid var(--border-subtle)",
@@ -2644,7 +2644,7 @@ export default function StudioView({
                   type="button"
                   disabled={isSavingCover}
                   onClick={handleSaveCoverPng}
-                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
                   style={{
                     backgroundColor: "var(--bg-panel)",
                     border: "1px solid var(--border-subtle)",
@@ -2663,7 +2663,7 @@ export default function StudioView({
                 <button
                   type="button"
                   onClick={() => setShowSafeZone((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer shadow-sm"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer shadow-sm"
                   style={{
                     backgroundColor: showSafeZone ? "var(--accent-soft)" : "var(--bg-panel)",
                     border: showSafeZone
@@ -2680,7 +2680,7 @@ export default function StudioView({
                 <button
                   type="button"
                   onClick={() => setIsFullscreenStage((v) => !v)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer shadow-sm"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer shadow-sm"
                   style={{
                     backgroundColor: isFullscreenStage ? "var(--accent-soft)" : "var(--bg-panel)",
                     border: isFullscreenStage
@@ -2701,7 +2701,7 @@ export default function StudioView({
                 <button
                   type="button"
                   onClick={() => setShowShortcutsModal(true)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer shadow-sm"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer shadow-sm"
                   style={{
                     backgroundColor: "var(--bg-panel)",
                     border: "1px solid var(--border-subtle)",
@@ -4581,7 +4581,7 @@ export default function StudioView({
       {/* NON-BLOCKING FLOATING STUDIO TOAST */}
       {toastMsg && (
         <div
-          className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-semibold shadow-lg"
+          className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg px-4 py-2 text-xs font-semibold shadow-lg"
           style={{
             backgroundColor: "var(--text-primary)",
             color: "var(--bg-panel)",

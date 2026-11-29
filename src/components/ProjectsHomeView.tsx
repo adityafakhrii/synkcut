@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  FileText,
   Film,
   FolderOpen,
   Layers,
@@ -17,7 +18,6 @@ import {
   Play,
   Search,
   Shapes,
-  Sparkles,
   Trash2,
   Upload,
   Volume2,
@@ -749,9 +749,9 @@ export default function ProjectsHomeView({
                     {isHelpingScript ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <Sparkles className="h-3 w-3" />
+                      <FileText className="h-3 w-3" />
                     )}
-                    {isHelpingScript ? "Menyusun script..." : "Kembangkan ide jadi script AI"}
+                    {isHelpingScript ? "Menyusun script..." : "Kembangkan ide jadi script"}
                   </button>
                 </div>
               )}
@@ -1064,14 +1064,14 @@ export default function ProjectsHomeView({
             )}
           </form>
 
-          {/* 1-Click Example Idea Pills */}
+          {/* 1-Click Example Idea Chips */}
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             {QUICK_PROMPT_IDEAS.map((idea) => (
               <button
                 key={idea}
                 type="button"
                 onClick={() => setHeroPrompt(idea)}
-                className="ui-btn-secondary rounded-full px-3 py-1 text-xs font-medium cursor-pointer"
+                className="ui-btn-secondary rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer"
               >
                 {idea}
               </button>

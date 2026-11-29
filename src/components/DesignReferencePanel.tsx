@@ -7,7 +7,6 @@ import {
   Palette,
   Type,
   Upload,
-  Wand2,
   X,
 } from "lucide-react";
 import type { CustomDesignDirection } from "../types/scene";
@@ -438,7 +437,7 @@ export default function DesignReferencePanel({
               {isAnalyzing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Wand2 className="h-3.5 w-3.5" />
+                <Palette className="h-3.5 w-3.5" />
               )}
               {isAnalyzing
                 ? "Menghasilkan Arahan Desain Custom..."
