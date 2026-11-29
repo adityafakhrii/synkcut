@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  Box,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,7 +9,6 @@ import {
   Clapperboard,
   FileText,
   Film,
-  LayoutTemplate,
   Layers,
   Loader2,
   Mic,
@@ -154,8 +152,8 @@ export default function WizardView({
     initialFormat === "education" ? "motion" : "hybrid"
   );
   const [mediumChoice, setMediumChoice] = useState<
-    "interactive_editorial" | "hyperframe" | "auto" | "3d_diorama" | "2d_freeform"
-  >("interactive_editorial");
+    "auto" | "interactive_editorial" | "hyperframe" | "3d_diorama" | "2d_freeform"
+  >("auto");
   const [showRefPanel, setShowRefPanel] = useState(false);
   const [styleRefResult, setStyleRefResult] = useState<StyleReferenceResult | null>(null);
   const [scriptInputMode, setScriptInputMode] = useState<"structured" | "raw">("structured");
@@ -1776,137 +1774,145 @@ export default function WizardView({
                   )}
                 </div>
 
-                {/* Right Column: Auto-Director Card (Zero AI-Slop Pill) */}
+                {/* Right Column: Rencana Desain & Visual (Automatic Blueprint from Step 1 — Zero Template Picker!) */}
                 <div className="ui-panel rounded-xl p-5 lg:col-span-6 space-y-4">
-                  <div>
-                    <h2 className="text-sm font-bold">2. Rencana Video Otomatis</h2>
-                    <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                      Gaya visual, transisi, subtitle, dan backsound disusun otomatis sesuai topik dan referensi — tinggal review atau langsung render.
-                    </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold">2. Rencana Desain &amp; Visual</h2>
+                      <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                        Disusun otomatis dari topik, naskah, dan referensi desain di Langkah 1 — tanpa perlu memilih template.
+                      </p>
+                    </div>
                   </div>
 
-                  {/* Visual 2x2 Style Cards (ONLY for Motion/Hybrid!) */}
+                  {/* Active Design Blueprint Card derived from Step 1 */}
                   {visualMode !== "footage" && (
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold">Pilih Gaya Visual Utama</label>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        {[
-                          {
-                            id: "interactive_editorial" as const,
-                            label: "Editorial Interaktif",
-                            tag: "Rekomendasi",
-                            desc: "Kartu UI + kursor interaktif + maskot Kodi",
-                            Icon: LayoutTemplate,
-                            bg: "linear-gradient(135deg, #EAEBE6 0%, #DFDFD8 100%)",
-                            accent: "#EE4E1B",
-                            ink: "#141413",
-                          },
-                          {
-                            id: "hyperframe" as const,
-                            label: "Sinematik 3D + Teks",
-                            tag: "Dokumenter",
-                            desc: "Miniatur 3D arsitektural + tipografi majalah",
-                            Icon: Layers,
-                            bg: "linear-gradient(135deg, #E7ECF2 0%, #D5DEE9 100%)",
-                            accent: "#0B63A6",
-                            ink: "#11161D",
-                          },
-                          {
-                            id: "3d_diorama" as const,
-                            label: "Animasi 3D",
-                            tag: "3D Scene",
-                            desc: "Panggung diorama 3D & kamera bergerak",
-                            Icon: Box,
-                            bg: "linear-gradient(135deg, #1E2532 0%, #111621 100%)",
-                            accent: "#38BDF8",
-                            ink: "#F1F5F9",
-                          },
-                          {
-                            id: "2d_freeform" as const,
-                            label: "Animasi 2D",
-                            tag: "Cepat",
-                            desc: "Grafis vektor 2D, diagram & angka dinamis",
-                            Icon: Shapes,
-                            bg: "linear-gradient(135deg, #161B22 0%, #0E1319 100%)",
-                            accent: "#38E59D",
-                            ink: "#F1F5F9",
-                          },
-                        ].map((opt) => {
-                          const active = mediumChoice === opt.id;
-                          const OptIcon = opt.Icon;
-                          return (
+                    <div
+                      className="rounded-lg p-3.5 space-y-3"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        border: styleRefResult?.customDesign
+                          ? "1px solid var(--accent)"
+                          : "1px solid var(--border-subtle)",
+                      }}
+                    >
+                      {styleRefResult?.customDesign ? (
+                        <>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+                                Arahan Desain dari Referensi Langkah 1
+                              </div>
+                              <div className="mt-0.5 truncate text-sm font-bold">
+                                {styleRefResult.customDesign.name}
+                              </div>
+                            </div>
                             <button
-                              key={opt.id}
                               type="button"
-                              onClick={() => setMediumChoice(opt.id)}
-                              className="group flex flex-col overflow-hidden rounded-xl text-left transition-all cursor-pointer"
-                              style={{
-                                backgroundColor: active ? "var(--accent-soft)" : "var(--bg-elevated)",
-                                border: active
-                                  ? "1.5px solid var(--accent)"
-                                  : "1px solid var(--border-subtle)",
+                              onClick={() => {
+                                setShowRefPanel(true);
+                                setStep(1);
                               }}
+                              className="ui-btn-secondary shrink-0 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer"
                             >
-                              {/* Crisp Mini Visual Preview Thumbnail */}
-                              <div
-                                className="relative flex h-16 w-full items-center justify-between px-3 overflow-hidden"
-                                style={{ background: opt.bg }}
+                              Ubah Referensi
+                            </button>
+                          </div>
+
+                          {/* Extracted Palette Swatches */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[
+                              { label: "Latar", hex: styleRefResult.customDesign.palette.bgTop },
+                              { label: "Latar 2", hex: styleRefResult.customDesign.palette.bgBottom },
+                              { label: "Teks", hex: styleRefResult.customDesign.palette.textPrimary },
+                              { label: "Aksen", hex: styleRefResult.customDesign.palette.accentPrimary },
+                              { label: "Aksen 2", hex: styleRefResult.customDesign.palette.accentSecondary },
+                            ].map((sw) => (
+                              <span
+                                key={sw.label}
+                                className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px]"
+                                style={{
+                                  backgroundColor: "var(--bg-panel)",
+                                  border: "1px solid var(--border-subtle)",
+                                  color: "var(--text-secondary)",
+                                }}
+                                title={sw.hex}
                               >
-                                <div className="space-y-1">
-                                  <div
-                                    className="h-2 w-16 rounded-full"
-                                    style={{ backgroundColor: opt.ink, opacity: 0.85 }}
-                                  />
-                                  <div
-                                    className="h-1.5 w-11 rounded-full"
-                                    style={{ backgroundColor: opt.accent }}
-                                  />
-                                  <div
-                                    className="h-1.5 w-20 rounded-full"
-                                    style={{ backgroundColor: opt.ink, opacity: 0.28 }}
-                                  />
-                                </div>
-                                <div
-                                  className="flex h-10 w-10 items-center justify-center rounded-lg shadow-sm"
-                                  style={{
-                                    backgroundColor: opt.accent,
-                                    color: "#ffffff",
-                                  }}
-                                >
-                                  <OptIcon className="h-4 w-4" />
-                                </div>
                                 <span
-                                  className="absolute top-1.5 right-2 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide"
+                                  className="h-2.5 w-2.5 rounded-full"
                                   style={{
-                                    backgroundColor: active ? "var(--accent)" : "rgba(0,0,0,0.45)",
-                                    color: "#ffffff",
+                                    backgroundColor: sw.hex,
+                                    border: "1px solid rgba(128,128,128,0.35)",
                                   }}
-                                >
-                                  {opt.tag}
+                                />
+                                {sw.label}
+                              </span>
+                            ))}
+                          </div>
+
+                          {/* Specs + Optional Logo */}
+                          <div className="flex items-center gap-3">
+                            {styleRefResult.logoDataUrl && (
+                              <img
+                                src={styleRefResult.logoDataUrl}
+                                alt="Logo referensi"
+                                className="h-10 w-10 shrink-0 rounded-md object-contain p-1"
+                                style={{
+                                  backgroundColor: "#ffffff",
+                                  border: "1px solid var(--border-subtle)",
+                                }}
+                              />
+                            )}
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                                <span className="rounded px-1.5 py-0.5 font-medium" style={{ backgroundColor: "var(--bg-panel)" }}>
+                                  Tipografi: {styleRefResult.customDesign.typography?.headingFont || "sans"}
+                                </span>
+                                <span className="rounded px-1.5 py-0.5 font-medium" style={{ backgroundColor: "var(--bg-panel)" }}>
+                                  Tempo: {styleRefResult.customDesign.pacing || "snappy"}
                                 </span>
                               </div>
-                              <div className="p-2.5">
-                                <div className="flex items-center justify-between gap-1 text-xs font-bold">
-                                  <span style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}>
-                                    {opt.label}
-                                  </span>
-                                  {active && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--accent)" }} />}
-                                </div>
-                                <p
-                                  className="mt-0.5 text-[11px] leading-snug"
-                                  style={{ color: "var(--text-secondary)" }}
-                                >
-                                  {opt.desc}
+                              {(styleRefResult.customDesign.artDirectionNotes ||
+                                styleRefResult.customDesign.summary ||
+                                styleRefResult.styleDnaSummary) && (
+                                <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                                  {styleRefResult.customDesign.artDirectionNotes ||
+                                    styleRefResult.customDesign.summary ||
+                                    styleRefResult.styleDnaSummary}
                                 </p>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
+                              )}
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+                              Arahan Desain Otomatis
+                            </div>
+                            <div className="text-xs font-bold">
+                              Dirancang dari topik &amp; naskah ({CONTENT_FORMAT_LABELS[format].label} · {targetDuration} dtk)
+                            </div>
+                            <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                              Palet warna, tipografi, dan tata letak tiap adegan disusun otomatis menyesuaikan isi naskah serta Brand Kit kamu.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRefPanel(true);
+                              setStep(1);
+                            }}
+                            className="ui-btn-secondary shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                          >
+                            + Tambah Referensi
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {/* Plain-Indonesian Auto-Director Summary */}
+                  {/* Production Blueprint Summary */}
                   <div
                     className="rounded-lg p-3.5 space-y-2.5 text-xs"
                     style={{
@@ -1915,27 +1921,34 @@ export default function WizardView({
                     }}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span style={{ color: "var(--text-muted)" }}>Gaya Video</span>
+                      <span style={{ color: "var(--text-muted)" }}>Komposisi Video</span>
                       <span className="text-right font-semibold">
                         {visualMode === "footage"
                           ? `Potong Otomatis ${footageClips.length} Klip Video`
-                          : resolvedMedium === "interactive_editorial"
-                            ? "Editorial Interaktif (Kartu UI + Maskot Kodi)"
+                          : visualMode === "hybrid" && footageClips.length > 0
+                            ? `Hybrid (${footageClips.length} Klip Kamera + Animasi)`
+                            : "Full Animasi Kustom"}
+                      </span>
+                    </div>
+                    {visualMode !== "footage" && (
+                      <div className="flex items-start justify-between gap-2">
+                        <span style={{ color: "var(--text-muted)" }}>Pendekatan Visual</span>
+                        <span className="text-right font-semibold">
+                          {resolvedMedium === "interactive_editorial"
+                            ? "Editorial Interaktif (Kartu UI + Maskot)"
                             : resolvedMedium === "hyperframe"
                               ? "Sinematik 3D + Teks Editorial"
                               : resolvedMedium === "3d_diorama"
                                 ? "Animasi 3D & Karakter"
                                 : "Animasi 2D Kustom"}
-                      </span>
-                    </div>
-                    <div className="flex items-start justify-between gap-2">
-                      <span style={{ color: "var(--text-muted)" }}>Arahan Gaya</span>
-                      <span className="text-right font-semibold">
-                        {styleRefResult?.customDesign?.name
-                          ? `Meniru "${styleRefResult.customDesign.name}"`
-                          : "Dirancang otomatis dari topik & naskah"}
-                      </span>
-                    </div>
+                          {mediumChoice === "auto" && (
+                            <span className="ml-1 font-normal" style={{ color: "var(--text-muted)" }}>
+                              (Otomatis)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-start justify-between gap-2">
                       <span style={{ color: "var(--text-muted)" }}>Teks &amp; Musik</span>
                       <span className="text-right font-semibold">
@@ -1969,7 +1982,7 @@ export default function WizardView({
                         Sesuaikan Manual (Opsional)
                       </span>
                       <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
-                        Teks · Musik · Efek Suara
+                        Pendekatan · Teks · Musik
                       </span>
                     </summary>
 
@@ -1977,6 +1990,26 @@ export default function WizardView({
                       className="space-y-3 border-t p-3.5 text-xs"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
+                      {visualMode !== "footage" && (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold">
+                            Pendekatan Visual
+                          </label>
+                          <select
+                            value={mediumChoice}
+                            onChange={(e) =>
+                              setMediumChoice(e.target.value as typeof mediumChoice)
+                            }
+                            className="ui-input w-full rounded-md px-2 py-1.5 text-xs"
+                          >
+                            <option value="auto">Otomatis (Ikuti Referensi &amp; Topik Langkah 1)</option>
+                            <option value="interactive_editorial">Editorial Interaktif (Kartu UI + Maskot)</option>
+                            <option value="hyperframe">Sinematik 3D + Teks Editorial</option>
+                            <option value="3d_diorama">Animasi 3D</option>
+                            <option value="2d_freeform">Animasi 2D Kustom</option>
+                          </select>
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="mb-1 block text-[11px] font-semibold">Style Subtitle</label>

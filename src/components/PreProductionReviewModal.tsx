@@ -126,8 +126,8 @@ export default function PreProductionReviewModal({
   );
   const [isPlanningBeats, setIsPlanningBeats] = useState(false);
   const [mediumChoice, setMediumChoice] = useState<
-    "interactive_editorial" | "hyperframe" | "auto" | "3d_diorama" | "2d_freeform"
-  >("interactive_editorial");
+    "auto" | "interactive_editorial" | "hyperframe" | "3d_diorama" | "2d_freeform"
+  >("auto");
 
   const resolvedMedium = resolveAutoRenderMedium({
     preference: mediumChoice,
@@ -833,36 +833,18 @@ export default function PreProductionReviewModal({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div
-                    className="inline-flex rounded-md p-0.5"
-                    style={{
-                      backgroundColor: "var(--bg-panel)",
-                      border: "1px solid var(--border-subtle)",
-                    }}
+                  <select
+                    value={mediumChoice}
+                    onChange={(e) => setMediumChoice(e.target.value as typeof mediumChoice)}
+                    aria-label="Pendekatan visual"
+                    className="ui-input h-7 rounded-md px-2 text-[11px] font-medium"
                   >
-                    {[
-                      { id: "interactive_editorial" as const, label: "Editorial Interaktif" },
-                      { id: "hyperframe" as const, label: "Sinematik 3D + Teks" },
-                      { id: "3d_diorama" as const, label: "Animasi 3D" },
-                      { id: "2d_freeform" as const, label: "Animasi 2D" },
-                    ].map((opt) => {
-                      const active = mediumChoice === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setMediumChoice(opt.id)}
-                          className="rounded px-2 py-1 text-[10px] font-semibold cursor-pointer"
-                          style={{
-                            backgroundColor: active ? "var(--accent-soft)" : "transparent",
-                            color: active ? "var(--accent)" : "var(--text-muted)",
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                    <option value="auto">Visual: Otomatis (Sesuai Referensi &amp; Topik)</option>
+                    <option value="interactive_editorial">Editorial Interaktif</option>
+                    <option value="hyperframe">Sinematik 3D + Teks</option>
+                    <option value="3d_diorama">Animasi 3D</option>
+                    <option value="2d_freeform">Animasi 2D</option>
+                  </select>
                   <button
                     type="button"
                     disabled={isPlanningBeats || !fullScript.trim()}
