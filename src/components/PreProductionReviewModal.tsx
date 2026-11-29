@@ -44,6 +44,7 @@ import {
   toFriendlyAiError,
   type FriendlyErrorInfo,
 } from "../lib/friendlyError";
+import { loadBrandKit } from "../lib/brandKit";
 
 export interface PreProductionDraft {
   projectTitle: string;
@@ -102,9 +103,10 @@ export default function PreProductionReviewModal({
   const [ttsEngine, setTtsEngine] = useState<"auto" | "gemini" | "openai" | "windows_offline">(
     draft.ttsEngine
   );
-  const [ttsVoice, setTtsVoice] = useState(
-    draft.ttsEngine === "openai" ? "nova" : "Kore"
-  );
+  const [ttsVoice, setTtsVoice] = useState(() => {
+    const bk = loadBrandKit();
+    return draft.ttsEngine === "openai" ? "nova" : bk.defaultVoice || "Kore";
+  });
   const [ttsTone, setTtsTone] = useState("santai");
   const [audioResult, setAudioResult] = useState<ProcessedAudioResult | null>(draft.audio);
   const [isGeneratingAudio, setIsGeneratingAudio] = useState(false);
@@ -365,10 +367,14 @@ export default function PreProductionReviewModal({
           }
         : null;
 
+      const bk = loadBrandKit();
       const customDesign = activeDesign;
       const captionPreset = draft.styleRef?.suggestedCaption ?? "bold_pop";
       const accentColor =
-        customDesign?.palette.accentPrimary ?? draft.styleRef?.suggestedAccent ?? "#38E59D";
+        customDesign?.palette.accentPrimary ??
+        draft.styleRef?.suggestedAccent ??
+        bk.accentColor ??
+        "#38E59D";
       const bgmPreset =
         customDesign?.recommendedBgm ||
         (draft.format === "education" ? "lofi_education" : "upbeat_promo");
@@ -482,6 +488,10 @@ export default function PreProductionReviewModal({
           bgmPreset: targetBgm,
           autoDucking: true,
           autoSfx: true,
+          brandHandle: bk.handle,
+          brandTitle: bk.badgeTitle,
+          brandSubtitle: bk.badgeSubtitle,
+          showBrandBadge: bk.showBadge,
         });
       } else if (targetMedium === "3d_diorama" && draft.visualMode !== "hybrid") {
         attempted3d = true;
@@ -502,6 +512,10 @@ export default function PreProductionReviewModal({
           bgmPreset: targetBgm,
           autoDucking: true,
           autoSfx: true,
+          brandHandle: bk.handle,
+          brandTitle: bk.badgeTitle,
+          brandSubtitle: bk.badgeSubtitle,
+          showBrandBadge: bk.showBadge,
         });
       } else {
         setProgressText(

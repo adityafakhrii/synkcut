@@ -1067,6 +1067,70 @@ export function deleteScene(project: SynkcutProject, sceneId: string): SynkcutPr
   return syncProjectTimingsAndWords(project, nextScenes);
 }
 
+/**
+ * Splits the scene covering `timeMs` into 2 clean scenes at the playhead position.
+ * Preserves footage continuity by advancing `trimStartMs` on the second half!
+ */
+export function splitSceneAtTime(
+  project: SynkcutProject,
+  timeMs: number
+): { project: SynkcutProject; newSceneId: string | null } {
+  const idx = project.scenes.findIndex((s) => timeMs >= s.startMs && timeMs < s.endMs);
+  if (idx < 0) return { project, newSceneId: null };
+
+  const target = project.scenes[idx];
+  const totalDur = target.endMs - target.startMs;
+  if (totalDur < MIN_SCENE_DURATION_MS * 2) {
+    return { project, newSceneId: null };
+  }
+
+  const localSplit = Math.max(
+    MIN_SCENE_DURATION_MS,
+    Math.min(totalDur - MIN_SCENE_DURATION_MS, Math.round(timeMs - target.startMs))
+  );
+  const ratio = localSplit / totalDur;
+  const words = target.text.trim().split(/\s+/).filter(Boolean);
+  const splitWordIdx =
+    words.length >= 2
+      ? Math.max(1, Math.min(words.length - 1, Math.round(words.length * ratio)))
+      : words.length;
+  const firstText = words.length >= 2 ? words.slice(0, splitWordIdx).join(" ") : target.text;
+  const secondText = words.length >= 2 ? words.slice(splitWordIdx).join(" ") : target.text;
+
+  const newSceneId = `scene_split_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+  const firstHalf: SceneItem = {
+    ...target,
+    endMs: target.startMs + localSplit,
+    text: firstText,
+  };
+  const secondHalf: SceneItem = {
+    ...target,
+    id: newSceneId,
+    role: target.role === "hook" ? "body" : target.role,
+    startMs: target.startMs + localSplit,
+    endMs: target.endMs,
+    text: secondText,
+    media: {
+      ...target.media,
+      trimStartMs: (target.media.trimStartMs || 0) + localSplit,
+    },
+    sfx: [],
+    overlays: [],
+  };
+
+  const nextScenes = [
+    ...project.scenes.slice(0, idx),
+    firstHalf,
+    secondHalf,
+    ...project.scenes.slice(idx + 1),
+  ];
+
+  return {
+    project: syncProjectTimingsAndWords(project, nextScenes),
+    newSceneId,
+  };
+}
+
 export function updateSceneDuration(
   project: SynkcutProject,
   sceneId: string,

@@ -64,6 +64,7 @@ import {
   type FriendlyErrorInfo,
 } from "../lib/friendlyError";
 import DesignReferencePanel from "./DesignReferencePanel";
+import { loadBrandKit } from "../lib/brandKit";
 
 interface WizardViewProps {
   initialFormat?: ContentFormat;
@@ -214,11 +215,12 @@ export default function WizardView({
         ? "openai"
         : "windows_offline"
   );
-  const [ttsVoice, setTtsVoice] = useState(
-    byokStatus.providers.openai?.configured && !byokStatus.providers.gemini?.configured
+  const [ttsVoice, setTtsVoice] = useState(() => {
+    const bk = loadBrandKit();
+    return byokStatus.providers.openai?.configured && !byokStatus.providers.gemini?.configured
       ? "nova"
-      : "Kore"
-  );
+      : bk.defaultVoice || "Kore";
+  });
   const [trimSilence, setTrimSilence] = useState(true);
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -236,7 +238,7 @@ export default function WizardView({
 
   // Optional Advanced Manual Overrides (Hidden inside collapsed accordion by default — AI Auto-Director handles everything!)
   const [captionPreset, setCaptionPreset] = useState<CaptionPreset>("bold_pop");
-  const [accentColor, setAccentColor] = useState("#38E59D");
+  const [accentColor, setAccentColor] = useState(() => loadBrandKit().accentColor || "#38E59D");
   const [motionPreset, setMotionPreset] = useState<MotionPreset>("zoom_punch");
   const [transitionPreset, setTransitionPreset] = useState<TransitionPreset>("pop_zoom");
   const overlayMode = "auto" as const;
@@ -723,6 +725,7 @@ export default function WizardView({
                 ? "Sedang merancang kartu UI interaktif & animasi maskot..."
                 : "Sedang merancang animasi 3D & tata letak video..."
           );
+          const bk = loadBrandKit();
           rawProj = await aiGenerateHyperframeVideo({
             projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "Video Baru",
             format,
@@ -742,6 +745,10 @@ export default function WizardView({
             bgmPreset: effectiveBgm,
             autoDucking,
             autoSfx,
+            brandHandle: bk.handle,
+            brandTitle: bk.badgeTitle,
+            brandSubtitle: bk.badgeSubtitle,
+            showBrandBadge: bk.showBadge,
           });
         } else if (
           effectiveMedium === "3d_diorama" &&
@@ -1712,17 +1719,26 @@ export default function WizardView({
                       </div>
 
                       {footageClips.length === 0 ? (
-                        <div
-                          className="rounded-lg p-4 text-center text-xs"
+                        <button
+                          type="button"
+                          disabled={isLoadingFootage || !isTauriRuntime()}
+                          onClick={handleAddFootage}
+                          className="flex w-full flex-col items-center justify-center gap-1.5 rounded-xl p-5 text-center text-xs transition-colors hover:opacity-90 disabled:opacity-50 cursor-pointer"
                           style={{
                             backgroundColor: "var(--bg-elevated)",
-                            border: "1px dashed var(--border-strong)",
+                            border: "1.5px dashed var(--border-strong)",
                             color: "var(--text-secondary)",
                           }}
                         >
-                          Belum ada klip footage ditambahkan.
-                          {visualMode === "hybrid" && " Jika kosong, AI akan mengisi penuh dengan AI Motion."}
-                        </div>
+                          <Upload className="h-5 w-5" style={{ color: "var(--accent)" }} />
+                          <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                            Klik untuk pilih klip video MP4 / MOV / WEBM
+                          </span>
+                          <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                            Bisa pilih banyak klip B-Roll sekaligus.
+                            {visualMode === "hybrid" && " Jika kosong, AI akan mengisi penuh dengan Animasi AI."}
+                          </span>
+                        </button>
                       ) : (
                         <div className="space-y-2">
                           {footageClips.map((clip) => (
@@ -1777,22 +1793,52 @@ export default function WizardView({
                     </div>
                   </div>
 
-                  {/* Simple 1-Row Medium Switch (ONLY for Motion/Hybrid!) */}
+                  {/* Visual 2x2 Style Cards (ONLY for Motion/Hybrid!) */}
                   {visualMode !== "footage" && (
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold">Gaya Visual Utama</label>
-                      <div
-                        className="grid grid-cols-2 gap-1 rounded-lg p-1 sm:grid-cols-4"
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          border: "1px solid var(--border-subtle)",
-                        }}
-                      >
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold">Pilih Gaya Visual Utama</label>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         {[
-                          { id: "interactive_editorial" as const, label: "Editorial Interaktif", Icon: Sparkles },
-                          { id: "hyperframe" as const, label: "Sinematik 3D + Teks", Icon: Layers },
-                          { id: "3d_diorama" as const, label: "Animasi 3D", Icon: Box },
-                          { id: "2d_freeform" as const, label: "Animasi 2D", Icon: Shapes },
+                          {
+                            id: "interactive_editorial" as const,
+                            label: "Editorial Interaktif",
+                            tag: "Rekomendasi",
+                            desc: "Kartu UI + kursor interaktif + maskot Kodi",
+                            Icon: Sparkles,
+                            bg: "linear-gradient(135deg, #EAEBE6 0%, #DFDFD8 100%)",
+                            accent: "#EE4E1B",
+                            ink: "#141413",
+                          },
+                          {
+                            id: "hyperframe" as const,
+                            label: "Sinematik 3D + Teks",
+                            tag: "Dokumenter",
+                            desc: "Miniatur 3D arsitektural + tipografi majalah",
+                            Icon: Layers,
+                            bg: "linear-gradient(135deg, #E7ECF2 0%, #D5DEE9 100%)",
+                            accent: "#0B63A6",
+                            ink: "#11161D",
+                          },
+                          {
+                            id: "3d_diorama" as const,
+                            label: "Animasi 3D",
+                            tag: "3D Scene",
+                            desc: "Panggung diorama 3D & kamera bergerak",
+                            Icon: Box,
+                            bg: "linear-gradient(135deg, #1E2532 0%, #111621 100%)",
+                            accent: "#38BDF8",
+                            ink: "#F1F5F9",
+                          },
+                          {
+                            id: "2d_freeform" as const,
+                            label: "Animasi 2D",
+                            tag: "Cepat",
+                            desc: "Grafis vektor 2D, diagram & angka dinamis",
+                            Icon: Shapes,
+                            bg: "linear-gradient(135deg, #161B22 0%, #0E1319 100%)",
+                            accent: "#38E59D",
+                            ink: "#F1F5F9",
+                          },
                         ].map((opt) => {
                           const active = mediumChoice === opt.id;
                           const OptIcon = opt.Icon;
@@ -1801,15 +1847,66 @@ export default function WizardView({
                               key={opt.id}
                               type="button"
                               onClick={() => setMediumChoice(opt.id)}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors cursor-pointer"
+                              className="group flex flex-col overflow-hidden rounded-xl text-left transition-all cursor-pointer"
                               style={{
-                                backgroundColor: active ? "var(--bg-panel)" : "transparent",
-                                color: active ? "var(--accent)" : "var(--text-muted)",
-                                border: active ? "1px solid var(--accent)" : "1px solid transparent",
+                                backgroundColor: active ? "var(--accent-soft)" : "var(--bg-elevated)",
+                                border: active
+                                  ? "1.5px solid var(--accent)"
+                                  : "1px solid var(--border-subtle)",
                               }}
                             >
-                              <OptIcon className="h-3.5 w-3.5 shrink-0" />
-                              {opt.label}
+                              {/* Crisp Mini Visual Preview Thumbnail */}
+                              <div
+                                className="relative flex h-16 w-full items-center justify-between px-3 overflow-hidden"
+                                style={{ background: opt.bg }}
+                              >
+                                <div className="space-y-1">
+                                  <div
+                                    className="h-2 w-16 rounded-full"
+                                    style={{ backgroundColor: opt.ink, opacity: 0.85 }}
+                                  />
+                                  <div
+                                    className="h-1.5 w-11 rounded-full"
+                                    style={{ backgroundColor: opt.accent }}
+                                  />
+                                  <div
+                                    className="h-1.5 w-20 rounded-full"
+                                    style={{ backgroundColor: opt.ink, opacity: 0.28 }}
+                                  />
+                                </div>
+                                <div
+                                  className="flex h-10 w-10 items-center justify-center rounded-lg shadow-sm"
+                                  style={{
+                                    backgroundColor: opt.accent,
+                                    color: "#ffffff",
+                                  }}
+                                >
+                                  <OptIcon className="h-4 w-4" />
+                                </div>
+                                <span
+                                  className="absolute top-1.5 right-2 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide"
+                                  style={{
+                                    backgroundColor: active ? "var(--accent)" : "rgba(0,0,0,0.45)",
+                                    color: "#ffffff",
+                                  }}
+                                >
+                                  {opt.tag}
+                                </span>
+                              </div>
+                              <div className="p-2.5">
+                                <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                                  <span style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}>
+                                    {opt.label}
+                                  </span>
+                                  {active && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--accent)" }} />}
+                                </div>
+                                <p
+                                  className="mt-0.5 text-[11px] leading-snug"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  {opt.desc}
+                                </p>
+                              </div>
                             </button>
                           );
                         })}

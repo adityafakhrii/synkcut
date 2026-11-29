@@ -504,6 +504,7 @@ export interface ProjectSummary {
   sceneCount: number;
   durationMs: number;
   hasFootage: boolean;
+  projectKind?: string | null;
   posterDataUrl?: string | null;
   createdAt: string;
   updatedAt: string;

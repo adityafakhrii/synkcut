@@ -27,6 +27,7 @@ import {
   testByokConnection,
 } from "../lib/tauriBridge";
 import MotionSkillsSettings from "./MotionSkillsSettings";
+import BrandKitSettings from "./BrandKitSettings";
 
 interface OnboardingViewProps {
   mode: "onboarding" | "settings";
@@ -170,7 +171,7 @@ export default function OnboardingView({
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
-  const [settingsTab, setSettingsTab] = useState<"providers" | "skills">("providers");
+  const [settingsTab, setSettingsTab] = useState<"providers" | "brand" | "skills">("providers");
 
   const activeMeta = PROVIDER_LIST.find((p) => p.id === selected) ?? PROVIDER_LIST[0];
   const currentInfo = byokStatus.providers[selected];
@@ -844,9 +845,9 @@ export default function OnboardingView({
               {returnLabel}
             </button>
           )}
-          <h1 className="text-base font-bold tracking-tight">Pengaturan AI &amp; Motion Skills</h1>
+          <h1 className="text-base font-bold tracking-tight">Pengaturan Studio &amp; AI</h1>
           <span className="hidden text-xs sm:inline" style={{ color: "var(--text-muted)" }}>
-            · Penyimpanan terenkripsi lokal
+            · Penyimpanan aman lokal
           </span>
         </div>
 
@@ -870,6 +871,17 @@ export default function OnboardingView({
           </button>
           <button
             type="button"
+            onClick={() => setSettingsTab("brand")}
+            className="rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer"
+            style={{
+              backgroundColor: settingsTab === "brand" ? "var(--bg-panel)" : "transparent",
+              color: settingsTab === "brand" ? "var(--text-primary)" : "var(--text-secondary)",
+            }}
+          >
+            Brand Kit
+          </button>
+          <button
+            type="button"
             onClick={() => setSettingsTab("skills")}
             className="rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer"
             style={{
@@ -877,7 +889,7 @@ export default function OnboardingView({
               color: settingsTab === "skills" ? "var(--text-primary)" : "var(--text-secondary)",
             }}
           >
-            Motion Skills
+            Gaya Animasi
           </button>
         </div>
       </div>
@@ -886,6 +898,10 @@ export default function OnboardingView({
         {settingsTab === "skills" ? (
           <div className="w-full max-w-5xl">
             <MotionSkillsSettings />
+          </div>
+        ) : settingsTab === "brand" ? (
+          <div className="w-full max-w-5xl">
+            <BrandKitSettings />
           </div>
         ) : (
           content

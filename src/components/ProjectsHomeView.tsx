@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  MoreHorizontal,
   Palette,
   Pencil,
   Play,
@@ -149,6 +150,7 @@ export default function ProjectsHomeView({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   // Lovable-style 1-Prompt / Footage Auto-Cut Home Composer
   const [heroPrompt, setHeroPrompt] = useState("");
@@ -1191,6 +1193,23 @@ export default function ProjectsHomeView({
                         {fmtLabel}
                       </span>
 
+                      {/* Top-Right Project Kind Badge (Hybrid / Editorial / 3D / Kamera) */}
+                      {(item.projectKind || item.hasFootage) && (
+                        <span
+                          className="absolute top-2 right-2 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide"
+                          style={{
+                            backgroundColor:
+                              item.projectKind === "Hybrid"
+                                ? "rgba(5, 122, 85, 0.9)"
+                                : "rgba(13, 15, 18, 0.78)",
+                            color: "#ffffff",
+                            border: "1px solid rgba(255,255,255,0.16)",
+                          }}
+                        >
+                          {item.projectKind || (item.hasFootage ? "Klip Kamera" : "Animasi")}
+                        </span>
+                      )}
+
                       {/* Bottom-Right Duration Pill */}
                       <span
                         className="font-mono-num absolute right-2 bottom-2 rounded px-1.5 py-0.5 text-[11px] font-medium"
@@ -1279,46 +1298,76 @@ export default function ProjectsHomeView({
                         </div>
                       ) : (
                         <div
-                          className="flex items-center justify-between border-t pt-2"
+                          className="relative flex items-center justify-between border-t pt-2"
                           style={{ borderColor: "var(--border-subtle)" }}
                         >
                           <button
                             type="button"
                             onClick={() => onOpenProject(item.id)}
-                            className="text-[11px] font-semibold hover:underline cursor-pointer"
-                            style={{ color: "var(--text-primary)" }}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline cursor-pointer"
+                            style={{ color: "var(--accent)" }}
                           >
                             Buka Studio
+                            <ArrowRight className="h-3 w-3" />
                           </button>
-                          <div className="flex items-center gap-1">
+
+                          <div className="relative">
                             <button
                               type="button"
-                              onClick={() => onDuplicateProject(item.id)}
+                              onClick={() =>
+                                setOpenMenuId((cur) => (cur === item.id ? null : item.id))
+                              }
                               className="ui-btn-secondary flex h-6 w-6 items-center justify-center rounded cursor-pointer"
-                              title="Duplikat proyek (A/B test Hook)"
-                              aria-label="Duplikat proyek"
+                              title="Opsi proyek"
+                              aria-label="Opsi proyek"
                             >
-                              <Copy className="h-3 w-3" />
+                              <MoreHorizontal className="h-3.5 w-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => startRename(item)}
-                              className="ui-btn-secondary flex h-6 w-6 items-center justify-center rounded cursor-pointer"
-                              title="Ganti nama"
-                              aria-label="Ganti nama"
-                            >
-                              <Pencil className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(item.id)}
-                              className="ui-btn-secondary flex h-6 w-6 items-center justify-center rounded cursor-pointer"
-                              title="Hapus proyek"
-                              aria-label="Hapus proyek"
-                              style={{ color: "var(--danger)" }}
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
+
+                            {openMenuId === item.id && (
+                              <div
+                                className="absolute right-0 bottom-7 z-30 w-36 overflow-hidden rounded-lg py-1 shadow-xl"
+                                style={{
+                                  backgroundColor: "var(--bg-panel)",
+                                  border: "1px solid var(--border-strong)",
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onDuplicateProject(item.id);
+                                  }}
+                                  className="ui-row flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs cursor-pointer"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                  Duplikat
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    startRename(item);
+                                  }}
+                                  className="ui-row flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs cursor-pointer"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  Ganti Nama
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setConfirmDeleteId(item.id);
+                                  }}
+                                  className="ui-row flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs cursor-pointer"
+                                  style={{ color: "var(--danger)" }}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Hapus
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}

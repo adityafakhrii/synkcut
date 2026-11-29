@@ -1175,6 +1175,10 @@ export async function aiGenerate3dDiorama(req: {
   bgmPreset: string;
   autoDucking: boolean;
   autoSfx: boolean;
+  brandHandle?: string;
+  brandTitle?: string;
+  brandSubtitle?: string;
+  showBrandBadge?: boolean;
 }): Promise<SynkcutProject> {
   if (!isTauriRuntime()) {
     const now = new Date().toISOString();
@@ -1325,6 +1329,10 @@ export async function aiGenerateHyperframeVideo(req: {
   bgmPreset: string;
   autoDucking: boolean;
   autoSfx: boolean;
+  brandHandle?: string;
+  brandTitle?: string;
+  brandSubtitle?: string;
+  showBrandBadge?: boolean;
 }): Promise<SynkcutProject> {
   const raw = await invoke<SynkcutProject>("ai_generate_hyperframe_video", {
     req: {

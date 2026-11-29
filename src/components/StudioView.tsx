@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUp,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -11,8 +12,11 @@ import {
   Download,
   Film,
   FolderOpen,
+  HelpCircle,
   Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
   Minus,
   Moon,
   Music,
@@ -24,8 +28,11 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  Scissors,
   Shapes,
   Shield,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Square,
   Sun,
@@ -33,6 +40,7 @@ import {
   Undo2,
   Upload,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type {
@@ -60,6 +68,7 @@ import {
   duplicateScene,
   normalizeProject,
   reorderScenes,
+  splitSceneAtTime,
   summarizeProjectDiff,
   updateSceneDuration,
   updateSceneRole,
@@ -89,6 +98,7 @@ import {
   pickExportSavePath,
   pickLocalAudio,
   pickLocalVideo,
+  pickLocalVideos,
   pickRemotionExportFolder,
   probeMedia,
   revealInExplorer,
@@ -101,13 +111,14 @@ import {
   type StyleReferenceResult,
 } from "../lib/tauriBridge";
 import AiMotionEditor from "./AiMotionEditor";
+import AudioWaveformBar from "./AudioWaveformBar";
 import DesignReferencePanel from "./DesignReferencePanel";
 import HyperframeCanvas from "./HyperframeCanvas";
 import { captureProjectPosterDataUrl } from "./ProjectPosterCanvas";
 import { buildPlayableHyperframeHtml, isHyperframeProject } from "../engine/hyperframeRuntime";
 import { formatGenerationDuration } from "../lib/friendlyError";
 
-export type ManualDrawerTab = "visual" | "style" | "audio";
+export type ManualDrawerTab = "visual" | "media" | "style" | "audio";
 
 interface StudioViewProps {
   initialProject: SynkcutProject;
@@ -235,9 +246,22 @@ export default function StudioView({
   const [showJsonModal, setShowJsonModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
 
-  // Playback state
+  // Playback & Pro Studio UI state
   const [currentTimeMs, setCurrentTimeMs] = useState(initialTimeMs);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreenStage, setIsFullscreenStage] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [isSavingCover, setIsSavingCover] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  function showToast(msg: string) {
+    setToastMsg(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+  }
 
   // AI Director interactive feed (Hero Left Column)
   const [promptInput, setPromptInput] = useState("");
@@ -427,9 +451,30 @@ export default function StudioView({
 
       if (isEditingText || showExportModal || showJsonModal) return;
 
+      if (e.key === "Escape" && (isFullscreenStage || showShortcutsModal)) {
+        setIsFullscreenStage(false);
+        setShowShortcutsModal(false);
+        return;
+      }
+
       if (e.code === "Space") {
         e.preventDefault();
         setIsPlaying((p) => !p);
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
+      } else if (!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleSplitAtPlayhead();
+      } else if (!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setIsMuted((m) => !m);
+      } else if (!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        handleStepScene(-1);
+      } else if (!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        handleStepScene(1);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -451,7 +496,17 @@ export default function StudioView({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showExportModal, showJsonModal, totalDurationMs, pastHistory.length, futureHistory.length]);
+  }, [
+    showExportModal,
+    showJsonModal,
+    isFullscreenStage,
+    showShortcutsModal,
+    totalDurationMs,
+    pastHistory.length,
+    futureHistory.length,
+    currentTimeMs,
+    project,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -697,6 +752,8 @@ export default function StudioView({
       secVideoEl.play().catch(() => {});
     }
     if (audioEl && audioPath) {
+      audioEl.playbackRate = playbackRate;
+      audioEl.muted = isMuted;
       const targetAudioSec = currentTimeMs / 1000;
       if (Math.abs(audioEl.currentTime - targetAudioSec) > 0.12) {
         audioEl.currentTime = Math.min(targetAudioSec, audioEl.duration || targetAudioSec);
@@ -704,6 +761,8 @@ export default function StudioView({
       audioEl.play().catch(() => {});
     }
     if (bgmEl && bgmAssetUrl) {
+      bgmEl.playbackRate = playbackRate;
+      bgmEl.muted = isMuted;
       const targetBgmSec = (currentTimeMs / 1000) % (bgmEl.duration || 8);
       if (Math.abs(bgmEl.currentTime - targetBgmSec) > 0.25) {
         bgmEl.currentTime = targetBgmSec;
@@ -716,7 +775,7 @@ export default function StudioView({
     let lastReactCommitTs = 0;
 
     const tick = (now: number) => {
-      const delta = Math.min(100, Math.max(0, now - lastFrameTsRef.current));
+      const delta = Math.min(100, Math.max(0, now - lastFrameTsRef.current)) * playbackRate;
       lastFrameTsRef.current = now;
 
       // Lock directly to real <audio> hardware clock whenever voiceover is actively playing!
@@ -761,11 +820,28 @@ export default function StudioView({
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [isPlaying, totalDurationMs, audioPath, bgmAssetUrl]);
+  }, [isPlaying, totalDurationMs, audioPath, bgmAssetUrl, playbackRate, isMuted]);
+
+  // Keep live audio/video playbackRate & mute state synced immediately while playing
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+      audioRef.current.muted = isMuted;
+    }
+    if (bgmAudioRef.current) {
+      bgmAudioRef.current.playbackRate = playbackRate;
+      bgmAudioRef.current.muted = isMuted;
+    }
+    for (const el of Object.values(videoPoolRef.current)) {
+      if (el) {
+        el.playbackRate = playbackRate;
+      }
+    }
+  }, [playbackRate, isMuted]);
 
   // Timed SFX trigger during live preview
   useEffect(() => {
-    if (!isPlaying || !currentPlayScene || !isTauriRuntime()) return;
+    if (!isPlaying || isMuted || !currentPlayScene || !isTauriRuntime()) return;
     if (lastTriggeredSceneIdRef.current === currentPlayScene.id) return;
     lastTriggeredSceneIdRef.current = currentPlayScene.id;
 
@@ -1049,6 +1125,93 @@ export default function StudioView({
     setSelectedSceneId(newSceneId);
     const created = next.scenes.find((s) => s.id === newSceneId);
     if (created) setCurrentTimeMs(created.startMs);
+    showToast("Bagian baru ditambahkan");
+  }
+
+  function handleSplitAtPlayhead() {
+    const { project: next, newSceneId } = splitSceneAtTime(project, currentTimeMs);
+    if (!newSceneId) {
+      showToast("Geser playhead ke tengah bagian (>1,6 detik) untuk memotong");
+      return;
+    }
+    commitProjectChange(() => next);
+    setSelectedSceneId(newSceneId);
+    showToast(`Bagian dipotong di ${formatTimecode(currentTimeMs)}`);
+  }
+
+  function handleStepScene(dir: -1 | 1) {
+    if (project.scenes.length === 0) return;
+    const nextIdx = Math.max(0, Math.min(project.scenes.length - 1, activeSceneIndex + dir));
+    const target = project.scenes[nextIdx];
+    if (!target) return;
+    setSelectedSceneId(target.id);
+    setCurrentTimeMs(target.startMs);
+    if (audioRef.current && audioPath) {
+      audioRef.current.currentTime = Math.min(
+        target.startMs / 1000,
+        audioRef.current.duration || target.startMs / 1000
+      );
+    }
+  }
+
+  async function handleBatchAddBroll() {
+    if (!isTauriRuntime()) return;
+    const paths = await pickLocalVideos();
+    if (paths.length === 0) return;
+    const added: Array<{ path: string; fileName: string; durationMs: number }> = [];
+    for (const p of paths) {
+      if ((project.footageLibrary ?? []).some((c) => c.path === p)) continue;
+      const info = await probeMedia(p).catch(() => ({ durationMs: 10000 }));
+      added.push({
+        path: p,
+        fileName: p.split(/[\\/]/).pop() || "broll.mp4",
+        durationMs: info.durationMs || 10000,
+      });
+    }
+    if (added.length > 0) {
+      commitProjectChange((prev) => ({
+        ...prev,
+        footageLibrary: [...(prev.footageLibrary ?? []), ...added],
+      }));
+      showToast(`${added.length} klip B-Roll ditambahkan ke Rak Media`);
+    }
+  }
+
+  async function handleSaveCoverPng() {
+    if (isSavingCover) return;
+    setIsSavingCover(true);
+    try {
+      let dataUrl: string | null = null;
+      const isFootageShowing =
+        currentPlayScene?.visualSource !== "motion" && Boolean(activeMediaPath);
+      if (isHyperframeProject(project) && !isFootageShowing && isTauriRuntime()) {
+        const html = buildPlayableHyperframeHtml(project, "./vendor/");
+        dataUrl = await captureHyperframePoster({
+          html,
+          timeSec: Math.max(0.1, currentTimeMs / 1000),
+        });
+      } else if (canvasRef.current) {
+        dataUrl = canvasRef.current.toDataURL("image/png");
+      }
+      if (!dataUrl) {
+        showToast("Belum bisa mengambil gambar cover saat ini");
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      const safeName = (project.meta.name || "synkcut")
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .slice(0, 40);
+      a.download = `${safeName}_cover.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast("Cover thumbnail berhasil diunduh");
+    } catch {
+      showToast("Gagal menyimpan cover thumbnail");
+    } finally {
+      setIsSavingCover(false);
+    }
   }
 
   function handleDuplicateScene(sceneId: string) {
@@ -2163,6 +2326,7 @@ export default function StudioView({
       {/* MAIN 2-COLUMN LOVABLE PROMPT-FIRST WORKSPACE */}
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* 1. LEFT HERO COLUMN: AI DIRECTOR CHAT (ALA LOVABLE) */}
+        {!isFullscreenStage && (
         <section
           className="flex w-[400px] shrink-0 flex-col border-r lg:w-[420px]"
           style={{
@@ -2441,17 +2605,18 @@ export default function StudioView({
             </form>
           </div>
         </section>
+        )}
 
         {/* 2. RIGHT HERO COLUMN: 9:16 VIDEO STAGE + SINGLE UNIFIED SCENE STRIP */}
         <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Spacious 9:16 Preview Stage */}
-          <div className="ui-stage-grid relative flex min-h-0 flex-1 flex-col items-center justify-center p-5">
-            {/* Subtle Floating Stage Status (Top-Left & Top-Right — zero heavy bar) */}
-            <div className="pointer-events-none absolute top-3.5 right-4 left-4 flex items-center justify-between">
-              <div className="pointer-events-auto flex items-center gap-2">
+          <div className="ui-stage-grid relative flex min-h-0 flex-1 flex-col items-center justify-center p-5 pt-14">
+            {/* Floating Stage Status (Top-Left & Top-Right — z-20 so never clips behind 9:16 canvas!) */}
+            <div className="pointer-events-none absolute top-3 right-4 left-4 z-20 flex items-center justify-between gap-2">
+              <div className="pointer-events-auto flex min-w-0 max-w-[54%] items-center gap-2">
                 {activeScene && (
                   <span
-                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
+                    className="inline-flex min-w-0 max-w-full items-center gap-1.5 truncate rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm"
                     style={{
                       backgroundColor: "var(--bg-panel)",
                       border: "1px solid var(--border-subtle)",
@@ -2459,36 +2624,95 @@ export default function StudioView({
                     }}
                   >
                     <span
-                      className="h-2 w-2 rounded-full"
+                      className="h-2 w-2 shrink-0 rounded-full"
                       style={{ backgroundColor: roleColor(activeScene.role) }}
                     />
-                    Scene {activeSceneIndex + 1} · {activeScene.role.toUpperCase()}
-                    {activeScene.visualSource === "motion" && (
-                      <span style={{ color: "var(--accent)" }}>
-                        ·{" "}
-                        {AI_MOTION_ENGINES.find((e) => e.id === activeScene.aiMotion?.engine)
-                          ?.label ?? "AI Motion"}
-                      </span>
-                    )}
+                    <span className="truncate">
+                      Scene {activeSceneIndex + 1} · {activeScene.role.toUpperCase()}
+                      {activeScene.visualSource === "motion"
+                        ? ` · ${AI_MOTION_ENGINES.find((e) => e.id === activeScene.aiMotion?.engine)?.label ?? "Animasi AI"}`
+                        : activeScene.media?.path
+                          ? " · Klip Kamera"
+                          : ""}
+                    </span>
                   </span>
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowSafeZone((v) => !v)}
-                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
-                style={{
-                  backgroundColor: showSafeZone ? "var(--accent-soft)" : "var(--bg-panel)",
-                  border: showSafeZone
-                    ? "1px solid var(--accent)"
-                    : "1px solid var(--border-subtle)",
-                  color: showSafeZone ? "var(--accent)" : "var(--text-secondary)",
-                }}
-              >
-                <Shield className="h-3.5 w-3.5" />
-                Batas Aman
-              </button>
+              <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isSavingCover}
+                  onClick={handleSaveCoverPng}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                  style={{
+                    backgroundColor: "var(--bg-panel)",
+                    border: "1px solid var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                  title="Simpan frame saat ini sebagai Cover Thumbnail PNG"
+                >
+                  {isSavingCover ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden xl:inline">Cover PNG</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSafeZone((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer shadow-sm"
+                  style={{
+                    backgroundColor: showSafeZone ? "var(--accent-soft)" : "var(--bg-panel)",
+                    border: showSafeZone
+                      ? "1px solid var(--accent)"
+                      : "1px solid var(--border-subtle)",
+                    color: showSafeZone ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                  title="Tampilkan garis aman TikTok / Reels"
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Batas Aman</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreenStage((v) => !v)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer shadow-sm"
+                  style={{
+                    backgroundColor: isFullscreenStage ? "var(--accent-soft)" : "var(--bg-panel)",
+                    border: isFullscreenStage
+                      ? "1px solid var(--accent)"
+                      : "1px solid var(--border-subtle)",
+                    color: isFullscreenStage ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                  title={isFullscreenStage ? "Keluar layar penuh (Esc)" : "Fokus preview layar penuh"}
+                  aria-label="Fokus preview"
+                >
+                  {isFullscreenStage ? (
+                    <Minimize2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowShortcutsModal(true)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer shadow-sm"
+                  style={{
+                    backgroundColor: "var(--bg-panel)",
+                    border: "1px solid var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                  title="Pintasan Keyboard (?)"
+                  aria-label="Pintasan keyboard"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Hero 9:16 Video Canvas (v3.3 True Hybrid: Live HyperFrames + Layered B-Roll/Camera Canvas) */}
@@ -2536,7 +2760,7 @@ export default function StudioView({
             )}
           </div>
 
-          {/* Clean Transport + Unified Scene Strip */}
+          {/* Clean Transport + Waveform Timeline + Unified Scene Strip */}
           <div
             className="shrink-0 border-t px-5 py-3 space-y-2.5"
             style={{
@@ -2544,16 +2768,27 @@ export default function StudioView({
               borderColor: "var(--border-subtle)",
             }}
           >
-            {/* Playback Transport + Quick Edit Trigger */}
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-mono-num text-xs" style={{ color: "var(--text-secondary)" }}>
-                <strong style={{ color: "var(--text-primary)" }}>
-                  {formatTimecode(currentTimeMs)}
-                </strong>{" "}
-                / {formatTimecode(totalDurationMs)}
-              </span>
+            {/* Pro Playback Transport Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono-num text-xs" style={{ color: "var(--text-secondary)" }}>
+                  <strong style={{ color: "var(--text-primary)" }}>
+                    {formatTimecode(currentTimeMs)}
+                  </strong>{" "}
+                  / {formatTimecode(totalDurationMs)}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSplitAtPlayhead}
+                  className="ui-btn-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold cursor-pointer"
+                  title="Potong / pecah scene tepat di posisi jarum (Pintasan: S)"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Potong</span>
+                </button>
+              </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -2568,8 +2803,18 @@ export default function StudioView({
                 </button>
                 <button
                   type="button"
+                  onClick={() => handleStepScene(-1)}
+                  className="ui-btn-secondary flex h-7 w-7 items-center justify-center rounded-full cursor-pointer"
+                  title="Scene sebelumnya (J)"
+                  aria-label="Scene sebelumnya"
+                >
+                  <SkipBack className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setIsPlaying((p) => !p)}
                   className="ui-btn-primary flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
+                  title={isPlaying ? "Jeda (Spasi / K)" : "Putar (Spasi / K)"}
                   aria-label={isPlaying ? "Pause preview" : "Play preview"}
                 >
                   {isPlaying ? (
@@ -2578,64 +2823,100 @@ export default function StudioView({
                     <Play className="h-4 w-4 fill-current" />
                   )}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleStepScene(1)}
+                  className="ui-btn-secondary flex h-7 w-7 items-center justify-center rounded-full cursor-pointer"
+                  title="Scene berikutnya (L)"
+                  aria-label="Scene berikutnya"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setManualTab("style");
-                  setShowManualDrawer(true);
-                }}
-                className="inline-flex items-center gap-1.5 text-xs font-medium hover:underline cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit Teks & Durasi
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPlaybackRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1))
+                  }
+                  className="ui-btn-secondary font-mono-num h-7 rounded-md px-2 text-[11px] font-semibold cursor-pointer"
+                  title="Kecepatan putar preview"
+                >
+                  {playbackRate}x
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMuted((m) => !m)}
+                  className="ui-btn-secondary flex h-7 w-7 items-center justify-center rounded-md cursor-pointer"
+                  style={{ color: isMuted ? "var(--danger)" : "var(--text-secondary)" }}
+                  title={isMuted ? "Nyalakan suara (M)" : "Bisukan suara (M)"}
+                  aria-label={isMuted ? "Unmute" : "Mute"}
+                >
+                  {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFullscreenStage(false);
+                    setManualTab("style");
+                    setShowManualDrawer(true);
+                  }}
+                  className="ui-btn-secondary inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium cursor-pointer"
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span className="hidden md:inline">Teks &amp; Durasi</span>
+                </button>
+              </div>
             </div>
 
-            {/* Interactive Thin Scrub Progress Bar */}
+            {/* Interactive Audio Waveform Scrubber Bar */}
             <div
               ref={scrubBarRef}
               onPointerDown={handleScrubPointerDown}
               onPointerMove={handleScrubPointerMove}
               onPointerUp={handleScrubPointerUp}
-              className="relative flex h-3 w-full items-center cursor-ew-resize select-none"
+              className="relative flex h-9 w-full items-center overflow-hidden rounded-lg cursor-ew-resize select-none"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                border: "1px solid var(--border-subtle)",
+              }}
               role="slider"
               aria-label="Scrub timeline video"
               aria-valuemin={0}
               aria-valuemax={totalDurationMs}
               aria-valuenow={Math.round(currentTimeMs)}
             >
+              <AudioWaveformBar
+                audioPath={audioPath}
+                playheadPercent={playheadPercent}
+                barCount={96}
+              />
+              {/* Crisp Vertical Playhead Needle */}
               <div
-                className="h-1.5 w-full overflow-hidden rounded-full"
-                style={{ backgroundColor: "var(--bg-elevated)" }}
-              >
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${playheadPercent}%`,
-                    backgroundColor: "var(--accent)",
-                  }}
-                />
-              </div>
-              <div
-                className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full shadow"
+                className="pointer-events-none absolute top-0 bottom-0 z-10 w-0.5 -translate-x-1/2"
                 style={{
                   left: `${playheadPercent}%`,
                   backgroundColor: "var(--accent)",
-                  border: "2px solid var(--bg-panel)",
                 }}
-              />
+              >
+                <div
+                  className="absolute -top-0.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    border: "2px solid var(--bg-panel)",
+                  }}
+                />
+              </div>
             </div>
 
-            {/* Single Unified Scene Strip (Draggable, Click to Focus AI, + Add) */}
-            <div className="flex items-stretch gap-1.5">
+            {/* Clean Horizontally Scrollable Scene Strip (Zero Overlapping Numbers/Icons!) */}
+            <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
               {project.scenes.map((scene, idx) => {
-                const widthPct = ((scene.endMs - scene.startMs) / totalDurationMs) * 100;
                 const isSelected = activeScene?.id === scene.id;
                 const isDragOver = dragOverSceneIdx === idx && draggedSceneIdx !== idx;
                 const durSec = ((scene.endMs - scene.startMs) / 1000).toFixed(1);
+                const isCamera = scene.visualSource !== "motion" && Boolean(scene.media?.path);
                 return (
                   <button
                     key={scene.id}
@@ -2684,43 +2965,47 @@ export default function StudioView({
                       }
                     }}
                     style={{
-                      width: `${widthPct}%`,
-                      minWidth: "88px",
+                      minWidth: "126px",
+                      maxWidth: "176px",
                       backgroundColor: isSelected ? "var(--bg-hover)" : "var(--bg-elevated)",
                       border: isDragOver
-                        ? "1px solid var(--accent)"
+                        ? "1.5px solid var(--accent)"
                         : isSelected
-                          ? "1px solid var(--border-strong)"
+                          ? "1.5px solid var(--accent)"
                           : "1px solid var(--border-subtle)",
                       opacity: draggedSceneIdx === idx ? 0.5 : 1,
                     }}
-                    className="flex flex-col justify-between overflow-hidden rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
+                    className="flex shrink-0 flex-col justify-between gap-1 overflow-hidden rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-1 text-xs font-semibold">
-                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-bold">
                         <span
                           className="h-2 w-2 shrink-0 rounded-full"
                           style={{ backgroundColor: roleColor(scene.role) }}
                         />
-                        <span className="truncate uppercase">
-                          {idx + 1}. {scene.role}
+                        <span>#{idx + 1}</span>
+                        <span
+                          className="rounded px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide"
+                          style={{
+                            backgroundColor: isCamera ? "rgba(59, 130, 246, 0.14)" : "var(--accent-soft)",
+                            color: isCamera ? "#2563EB" : "var(--accent)",
+                          }}
+                        >
+                          {isCamera ? "Kamera" : "Animasi"}
                         </span>
                       </span>
                       <span
-                        className="shrink-0 inline-flex items-center gap-1 font-mono-num text-xs font-normal"
+                        className="shrink-0 font-mono-num text-[11px] font-medium"
                         style={{ color: "var(--text-muted)" }}
                       >
-                        {scene.visualSource === "motion" && (
-                          <Shapes className="h-3 w-3" style={{ color: "var(--accent)" }} />
-                        )}
                         {durSec}s
                       </span>
                     </div>
                     <div
-                      className="mt-0.5 truncate text-xs"
+                      className="truncate text-[11px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      {scene.text}
+                      {scene.text || "(Scene kosong)"}
                     </div>
                   </button>
                 );
@@ -2729,7 +3014,7 @@ export default function StudioView({
               <button
                 type="button"
                 onClick={() => handleAddScene("body")}
-                className="ui-btn-secondary flex w-10 shrink-0 items-center justify-center rounded-lg cursor-pointer"
+                className="ui-btn-secondary flex min-w-[40px] shrink-0 items-center justify-center rounded-lg cursor-pointer"
                 title="Tambah scene baru"
                 aria-label="Tambah scene baru"
               >
@@ -2740,7 +3025,7 @@ export default function StudioView({
         </section>
 
         {/* 3. ON-DEMAND SLIDE-OVER DRAWER: ATUR MANUAL (0 TOKEN AI) — HIDDEN BY DEFAULT */}
-        {showManualDrawer && (
+        {showManualDrawer && !isFullscreenStage && (
           <aside
             className="flex w-[332px] shrink-0 flex-col border-l"
             style={{
@@ -2769,14 +3054,15 @@ export default function StudioView({
               </button>
             </div>
 
-            {/* 3 Consolidated Tabs (Visual / Teks & Gaya / Suara) */}
+            {/* 4 Consolidated Tabs (Visual / Media / Teks / Suara) */}
             <div
-              className="grid shrink-0 grid-cols-3 gap-1 border-b p-2"
+              className="grid shrink-0 grid-cols-4 gap-1 border-b p-2"
               style={{ borderColor: "var(--border-subtle)" }}
             >
               {[
                 { id: "visual" as const, label: "Visual", icon: Layers },
-                { id: "style" as const, label: "Teks & Gaya", icon: Pencil },
+                { id: "media" as const, label: "Media", icon: Film },
+                { id: "style" as const, label: "Teks", icon: Pencil },
                 { id: "audio" as const, label: "Suara", icon: Volume2 },
               ].map((t) => {
                 const Icon = t.icon;
@@ -2786,7 +3072,7 @@ export default function StudioView({
                     key={t.id}
                     type="button"
                     onClick={() => setManualTab(t.id)}
-                    className="inline-flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 rounded-md py-1.5 text-[11px] font-semibold transition-colors cursor-pointer"
                     style={{
                       backgroundColor: active ? "var(--bg-elevated)" : "transparent",
                       color: active ? "var(--text-primary)" : "var(--text-secondary)",
@@ -2795,7 +3081,7 @@ export default function StudioView({
                         : "1px solid transparent",
                     }}
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
                     {t.label}
                   </button>
                 );
@@ -3189,6 +3475,164 @@ export default function StudioView({
                         </div>
                       )}
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* MANUAL TAB 1B: RAK MEDIA / B-ROLL BIN */}
+              {manualTab === "media" && activeScene && (
+                <div className="space-y-3.5">
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-bold">Rak Media &amp; Klip B-Roll</h3>
+                    <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                      Kumpulkan semua rekaman kamera atau B-Roll mentah di sini, lalu pasang 1 klik ke scene aktif untuk video Hybrid.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleBatchAddBroll}
+                    className="ui-btn-primary flex w-full items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    + Tambah Klip B-Roll (Banyak Sekaligus)
+                  </button>
+
+                  {projectClipPaths.length === 0 ? (
+                    <div
+                      className="rounded-lg p-4 text-center text-xs space-y-1"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        border: "1px dashed var(--border-strong)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <Film className="mx-auto h-5 w-5" style={{ color: "var(--text-muted)" }} />
+                      <div className="font-semibold">Rak Media masih kosong</div>
+                      <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        Tambahkan file MP4 / MOV / WEBM untuk dicampur dengan scene animasi.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+                        Daftar Klip ({projectClipPaths.length})
+                      </div>
+                      {projectClipPaths.map((clipPath) => {
+                        const fileName = clipPath.split(/[\\/]/).pop() || clipPath;
+                        const isActiveMain =
+                          activeScene.visualSource !== "motion" &&
+                          activeScene.media.path === clipPath;
+                        const isActiveSplit =
+                          activeScene.overlays.some((o) => o.type === "split_screen") &&
+                          activeScene.media.secondaryPath === clipPath;
+                        const durMs =
+                          clipProbes[clipPath]?.durationMs ??
+                          project.footageLibrary?.find((f) => f.path === clipPath)?.durationMs;
+                        return (
+                          <div
+                            key={clipPath}
+                            className="rounded-lg p-2.5 space-y-2"
+                            style={{
+                              backgroundColor: isActiveMain
+                                ? "var(--accent-soft)"
+                                : "var(--bg-elevated)",
+                              border: isActiveMain
+                                ? "1px solid var(--accent)"
+                                : "1px solid var(--border-subtle)",
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span
+                                className="min-w-0 flex-1 truncate font-semibold"
+                                title={clipPath}
+                              >
+                                {fileName}
+                              </span>
+                              {durMs ? (
+                                <span
+                                  className="shrink-0 font-mono-num text-[11px]"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {(durMs / 1000).toFixed(1)}s
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  assignClipToActiveScene(clipPath);
+                                  showToast(`Klip dipasang ke Scene ${activeSceneIndex + 1}`);
+                                }}
+                                className="ui-btn-secondary rounded-md py-1 text-[11px] font-semibold cursor-pointer"
+                                style={
+                                  isActiveMain
+                                    ? { borderColor: "var(--accent)", color: "var(--accent)" }
+                                    : undefined
+                                }
+                              >
+                                {isActiveMain ? "Sedang Dipakai" : "Pasang di Scene Ini"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  commitProjectChange((prev) => ({
+                                    ...prev,
+                                    scenes: prev.scenes.map((s) =>
+                                      s.id === activeScene.id
+                                        ? {
+                                            ...s,
+                                            visualSource: "footage",
+                                            media: {
+                                              ...s.media,
+                                              path: s.media.path || clipPath,
+                                              secondaryPath: clipPath,
+                                            },
+                                            overlays: [
+                                              ...s.overlays.filter((o) => o.type !== "split_screen"),
+                                              {
+                                                id: `ov_split_${Date.now()}`,
+                                                type: "split_screen",
+                                                text: "B-Roll",
+                                                position: "center",
+                                              },
+                                            ],
+                                          }
+                                        : s
+                                    ),
+                                  }));
+                                  showToast(`Split-Screen aktif di Scene ${activeSceneIndex + 1}`);
+                                }}
+                                className="ui-btn-secondary rounded-md py-1 text-[11px] font-medium cursor-pointer"
+                                style={
+                                  isActiveSplit
+                                    ? { borderColor: "var(--accent)", color: "var(--accent)" }
+                                    : undefined
+                                }
+                              >
+                                {isActiveSplit ? "Split Aktif" : "Split-Screen"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {activeScene.visualSource !== "motion" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSceneVisualSource("motion");
+                        showToast(`Scene ${activeSceneIndex + 1} dikembalikan ke Animasi AI`);
+                      }}
+                      className="ui-btn-secondary flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium cursor-pointer"
+                    >
+                      <Shapes className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} />
+                      Kembalikan Scene Ini ke Animasi AI
+                    </button>
                   )}
                 </div>
               )}
@@ -3919,14 +4363,25 @@ export default function StudioView({
                     <span>{formatTimecode(exportResult.durationMs)}</span>
                   </div>
                   {isTauriRuntime() && (
-                    <button
-                      type="button"
-                      onClick={() => revealInExplorer(exportResult.outputPath)}
-                      className="ui-btn-secondary mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold cursor-pointer"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      Buka di Folder
-                    </button>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => revealInExplorer(exportResult.outputPath)}
+                        className="ui-btn-secondary flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        Buka di Folder
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingCover}
+                        onClick={handleSaveCoverPng}
+                        className="ui-btn-secondary flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        Simpan Cover PNG
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -4055,6 +4510,84 @@ export default function StudioView({
               {JSON.stringify(project, null, 2)}
             </pre>
           </div>
+        </div>
+      )}
+
+      {/* KEYBOARD SHORTCUTS CHEAT SHEET MODAL (?) */}
+      {showShortcutsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.55)" }}
+          onClick={() => setShowShortcutsModal(false)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-xl shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              border: "1px solid var(--border-strong)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-center justify-between border-b px-4 py-3"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <HelpCircle className="h-4 w-4" style={{ color: "var(--accent)" }} />
+                Pintasan Keyboard Studio
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShortcutsModal(false)}
+                className="ui-btn-secondary flex h-7 w-7 items-center justify-center rounded cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="divide-y p-4 text-xs" style={{ borderColor: "var(--border-subtle)" }}>
+              {[
+                { key: "Spasi / K", desc: "Putar atau jeda preview video" },
+                { key: "J / L", desc: "Lompat ke scene sebelumnya / berikutnya" },
+                { key: "← / →", desc: "Geser timeline mundur / maju 0.5 detik" },
+                { key: "S", desc: "Potong / pecah scene di posisi jarum (Split)" },
+                { key: "M", desc: "Bisukan / nyalakan semua suara preview" },
+                { key: "Ctrl + Z / Y", desc: "Undo / Redo perubahan terakhir" },
+                { key: "Esc", desc: "Keluar dari mode fokus layar penuh" },
+                { key: "?", desc: "Buka atau tutup panduan pintasan ini" },
+              ].map((row) => (
+                <div
+                  key={row.key}
+                  className="flex items-center justify-between gap-3 py-2.5"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <span style={{ color: "var(--text-secondary)" }}>{row.desc}</span>
+                  <kbd
+                    className="font-mono-num shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      border: "1px solid var(--border-strong)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {row.key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NON-BLOCKING FLOATING STUDIO TOAST */}
+      {toastMsg && (
+        <div
+          className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-semibold shadow-lg"
+          style={{
+            backgroundColor: "var(--text-primary)",
+            color: "var(--bg-panel)",
+          }}
+        >
+          {toastMsg}
         </div>
       )}
     </div>

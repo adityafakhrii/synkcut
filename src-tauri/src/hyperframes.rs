@@ -180,6 +180,14 @@ pub struct GenerateHyperframeRequest {
     pub bgm_preset: String,
     pub auto_ducking: bool,
     pub auto_sfx: bool,
+    #[serde(default)]
+    pub brand_handle: Option<String>,
+    #[serde(default)]
+    pub brand_title: Option<String>,
+    #[serde(default)]
+    pub brand_subtitle: Option<String>,
+    #[serde(default)]
+    pub show_brand_badge: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -480,9 +488,32 @@ pub async fn ai_generate_hyperframe_video(
         )
     };
 
+    let brand_ctx = {
+        let handle = req.brand_handle.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let btitle = req.brand_title.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let bsub = req.brand_subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let show_badge = req.show_brand_badge.unwrap_or(true);
+        if handle.is_some() || btitle.is_some() || bsub.is_some() || !show_badge {
+            if !show_badge {
+                "Brand Kit User: Jangan tampilkan folder/watermark brand di kanan bawah (folder: null).\n".to_string()
+            } else {
+                format!(
+                    "Brand Kit User (WAJIB DIPAKAI di folder/badge & warna aksen): handle=\"{}\", folderTitle=\"{}\", folderSub=\"{}\", accent=\"{}\".\n",
+                    handle.unwrap_or("@synkcut"),
+                    btitle.unwrap_or("CREATOR"),
+                    bsub.unwrap_or("SERIES"),
+                    req.accent_color
+                )
+            }
+        } else {
+            String::new()
+        }
+    };
+
     let user_prompt = format!(
         "Proyek: \"{}\" (format: {}, total durasi audio: {:.2} detik)\n\
         {user_prompt_ctx}\
+        {brand_ctx}\
         {design_ctx}\n\
         Struktur {act_count} Act yang HARUS disinkronkan dengan `TRANSCRIPT.beats`:\n{}\n\n\
         Tulis dokumen HTML5 HyperFrames 1080x1920 lengkap yang 100% bebas error, kaya detail 3D S3/Three.js + GSAP + SVG, dan 0% AI slop dalam JSON `{{\"worldTheme\":\"...\",\"summary\":\"...\",\"html\":\"...\"}}`!",

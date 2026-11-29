@@ -19,6 +19,7 @@ pub struct ProjectSummary {
     pub scene_count: usize,
     pub duration_ms: u64,
     pub has_footage: bool,
+    pub project_kind: Option<String>,
     pub poster_data_url: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -107,6 +108,24 @@ fn extract_summary(val: &Value) -> Result<ProjectSummary, String> {
                 .any(|sc| sc["media"]["path"].as_str().map(|p| !p.is_empty()).unwrap_or(false))
         })
         .unwrap_or(false);
+    let has_motion = scenes
+        .map(|arr| {
+            arr.iter()
+                .any(|sc| sc["visualSource"].as_str() == Some("motion"))
+        })
+        .unwrap_or(false);
+    let hf_html = val["hyperframe"]["html"].as_str().unwrap_or("");
+    let project_kind = Some(if has_footage && has_motion {
+        "Hybrid".to_string()
+    } else if hf_html.contains("editorial-kit") {
+        "Editorial".to_string()
+    } else if !hf_html.is_empty() || val["world3d"]["setupCode"].as_str().map(|s| !s.is_empty()).unwrap_or(false) {
+        "Sinematik 3D".to_string()
+    } else if has_footage {
+        "Klip Kamera".to_string()
+    } else {
+        "Animasi".to_string()
+    });
 
     let first_scene = scenes.and_then(|arr| arr.first());
     let hook_text = first_scene
@@ -155,6 +174,7 @@ fn extract_summary(val: &Value) -> Result<ProjectSummary, String> {
         scene_count,
         duration_ms,
         has_footage,
+        project_kind,
         poster_data_url,
         created_at,
         updated_at,

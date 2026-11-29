@@ -285,7 +285,7 @@ export default function App() {
   const [activeProject, setActiveProject] = useState<SynkcutProject | null>(null);
   const [studioInitOpts, setStudioInitOpts] = useState<{
     manualOpen?: boolean;
-    manualTab?: "visual" | "style" | "audio";
+    manualTab?: "visual" | "media" | "style" | "audio";
     timeMs?: number;
     generationDurationMs?: number;
   }>({});
@@ -601,7 +601,7 @@ export default function App() {
             className="font-mono-num text-[11px]"
             style={{ color: "var(--text-muted)" }}
           >
-            v3.3
+            v3.4
           </span>
         </div>
 
