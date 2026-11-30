@@ -733,8 +733,12 @@ export default function PreProductionReviewModal({
                 className="ui-input h-8 rounded-md px-2 text-xs"
               >
                 <option value="auto">Suara: Otomatis (Terbaik)</option>
-                {byokStatus.providers.gemini?.configured && (
-                  <option value="gemini">Suara AI Gemini</option>
+                {(byokStatus.geminiTtsConfigured || byokStatus.providers.gemini?.configured) && (
+                  <option value="gemini">
+                    {byokStatus.geminiTtsConfigured
+                      ? "Suara AI Gemini (Kunci Khusus Suara)"
+                      : "Suara AI Gemini"}
+                  </option>
                 )}
                 {byokStatus.providers.openai?.configured && (
                   <option value="openai">Suara AI OpenAI</option>

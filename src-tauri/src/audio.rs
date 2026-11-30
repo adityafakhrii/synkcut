@@ -456,14 +456,14 @@ pub async fn synthesize_tts_with_fallback(
         "openai" => {
             engines_to_try.push("openai");
             if allow_offline_fallback {
-                if byok::read_stored_key("gemini").is_some() {
+                if byok::read_gemini_voice_key().is_some() {
                     engines_to_try.push("gemini");
                 }
                 engines_to_try.push("windows_offline");
             }
         }
         "auto" => {
-            if byok::read_stored_key("gemini").is_some() {
+            if byok::read_gemini_voice_key().is_some() {
                 engines_to_try.push("gemini");
             }
             if byok::read_stored_key("openai").is_some() {
@@ -533,8 +533,8 @@ async fn generate_tts_single_engine(
 
     let (audio_path, provider_used): (PathBuf, String) = match engine {
         "gemini" => {
-            let key = byok::read_stored_key("gemini").ok_or_else(|| {
-                "API Key Google Gemini belum diatur. Buka Pengaturan AI (BYOK) terlebih dahulu."
+            let key = byok::read_gemini_voice_key().ok_or_else(|| {
+                "API Key Google Gemini untuk suara belum diatur. Masukkan di Pengaturan AI (BYOK) → Suara Natural Gemini TTS."
                     .to_string()
             })?;
 
@@ -682,7 +682,7 @@ async fn generate_tts_single_engine(
 
     let mut words = align_words_proportionally(trimmed, duration_ms);
     if engine == "gemini" {
-        if let Some(key) = byok::read_stored_key("gemini") {
+        if let Some(key) = byok::read_gemini_voice_key() {
             if let Ok(bytes) = tokio::fs::read(&audio_path).await {
                 if bytes.len() <= 8 * 1024 * 1024 {
                     if let Ok((_, mut aligned)) =
@@ -850,7 +850,7 @@ pub async fn process_user_audio(
     }
 
     if words.is_empty() {
-        if let Some(key) = byok::read_stored_key("gemini") {
+        if let Some(key) = byok::read_gemini_voice_key() {
             if wav_bytes.len() <= 10 * 1024 * 1024 {
                 if let Ok((t, w)) = transcribe_with_gemini(
                     &app,

@@ -172,7 +172,7 @@ export default function ProjectsHomeView({
   const [styleRef, setStyleRef] = useState<StyleReferenceResult | null>(null);
   const [attachedClips, setAttachedClips] = useState<FootageInputItem[]>([]);
   const [heroTtsEngine, setHeroTtsEngine] = useState<"auto" | "gemini" | "openai" | "windows_offline">(
-    byokStatus.providers.gemini?.configured
+    byokStatus.geminiTtsConfigured || byokStatus.providers.gemini?.configured
       ? "gemini"
       : byokStatus.providers.openai?.configured
         ? "openai"

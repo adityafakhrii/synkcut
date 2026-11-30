@@ -13,18 +13,22 @@ import {
   RefreshCw,
   ShieldCheck,
   Trash2,
+  Volume2,
   XCircle,
 } from "lucide-react";
 import type { ByokProvider, ByokStatus, ConnectionTestResult } from "../types/scene";
 import {
   completeOnboarding,
   deleteByokKey,
+  deleteGeminiVoiceKey,
   fetchProviderModels,
   isTauriRuntime,
   openExternalUrl,
+  saveGeminiVoiceKey,
   saveProviderConfig,
   setActiveProvider,
   testByokConnection,
+  testGeminiVoiceKey,
 } from "../lib/tauriBridge";
 import MotionSkillsSettings from "./MotionSkillsSettings";
 import BrandKitSettings from "./BrandKitSettings";
@@ -172,6 +176,15 @@ export default function OnboardingView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<"providers" | "brand" | "skills">("providers");
+
+  // Optional Dedicated Gemini Voice (TTS) API Key State
+  const [voiceKeyInput, setVoiceKeyInput] = useState("");
+  const [showVoiceKey, setShowVoiceKey] = useState(false);
+  const [isTestingVoiceKey, setIsTestingVoiceKey] = useState(false);
+  const [isSavingVoiceKey, setIsSavingVoiceKey] = useState(false);
+  const [voiceTestResult, setVoiceTestResult] = useState<ConnectionTestResult | null>(null);
+  const [voiceErrorMsg, setVoiceErrorMsg] = useState<string | null>(null);
+  const [voiceSavedNotice, setVoiceSavedNotice] = useState<string | null>(null);
 
   const activeMeta = PROVIDER_LIST.find((p) => p.id === selected) ?? PROVIDER_LIST[0];
   const currentInfo = byokStatus.providers[selected];
@@ -325,6 +338,51 @@ export default function OnboardingView({
     onDone();
   }
 
+  async function handleTestVoiceKey() {
+    setVoiceErrorMsg(null);
+    setVoiceSavedNotice(null);
+    setVoiceTestResult(null);
+    setIsTestingVoiceKey(true);
+    try {
+      const res = await testGeminiVoiceKey(voiceKeyInput.trim() || undefined);
+      setVoiceTestResult(res);
+    } catch (err) {
+      setVoiceErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsTestingVoiceKey(false);
+    }
+  }
+
+  async function handleSaveVoiceKey() {
+    if (!voiceKeyInput.trim()) return;
+    setVoiceErrorMsg(null);
+    setVoiceSavedNotice(null);
+    setIsSavingVoiceKey(true);
+    try {
+      const next = await saveGeminiVoiceKey(voiceKeyInput.trim());
+      onStatusChange(next);
+      setVoiceKeyInput("");
+      setVoiceSavedNotice("Kunci khusus suara Gemini TTS tersimpan aman. Semua dubbing otomatis memakai suara natural Gemini.");
+    } catch (err) {
+      setVoiceErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSavingVoiceKey(false);
+    }
+  }
+
+  async function handleDeleteVoiceKey() {
+    setVoiceErrorMsg(null);
+    setVoiceSavedNotice(null);
+    setVoiceTestResult(null);
+    try {
+      const next = await deleteGeminiVoiceKey();
+      onStatusChange(next);
+      setVoiceSavedNotice("Kunci khusus suara dihapus. Suara akan memakai kunci Gemini utama (jika ada).");
+    } catch (err) {
+      setVoiceErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   const canTestOrSave = isCustom
     ? Boolean(baseUrlInput.trim() && modelInput.trim())
     : Boolean(apiKeyInput.trim() || currentInfo?.configured);
@@ -373,7 +431,7 @@ export default function OnboardingView({
             className="border-b px-4 py-3 text-xs font-semibold"
             style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
           >
-            Pilih Provider AI
+            AI Utama (Naskah, Desain &amp; Video)
           </div>
 
           <div>
@@ -815,6 +873,164 @@ export default function OnboardingView({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Dedicated Optional Gemini Voice (TTS) API Key Card */}
+      <div
+        className="mt-5 overflow-hidden rounded-lg p-5 space-y-3.5"
+        style={{
+          backgroundColor: "var(--bg-panel)",
+          border: "1px solid var(--border-subtle)",
+        }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Volume2 className="h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} />
+              <h2 className="text-sm font-bold">
+                Kunci Khusus Suara Natural — Google Gemini TTS
+              </h2>
+              <span
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                style={{
+                  backgroundColor: byokStatus.geminiTtsConfigured
+                    ? "var(--success-soft)"
+                    : "var(--bg-elevated)",
+                  color: byokStatus.geminiTtsConfigured
+                    ? "var(--success)"
+                    : "var(--text-muted)",
+                }}
+              >
+                {byokStatus.geminiTtsConfigured
+                  ? `Aktif · ${byokStatus.geminiTtsMaskedKey ?? "Tersimpan"}`
+                  : "Opsional"}
+              </span>
+            </div>
+            <p className="max-w-3xl text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+              Pisahkan API Key suara dari AI pembuat video. Isi API Key Google Gemini (gratis di Google AI Studio) agar suara dubbing selalu natural dan sinkron kata — tidak jatuh ke suara sintesis bawaan OS meskipun AI Utama kamu memakai Custom Model, OpenRouter, atau OpenAI.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openExternalUrl("https://aistudio.google.com/apikey")}
+            className="ui-btn-secondary inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium cursor-pointer"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Ambil Key Gratis
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <KeyRound
+              className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <input
+              type={showVoiceKey ? "text" : "password"}
+              value={voiceKeyInput}
+              onChange={(e) => setVoiceKeyInput(e.target.value)}
+              placeholder={
+                byokStatus.geminiTtsConfigured
+                  ? `Tersimpan (${byokStatus.geminiTtsMaskedKey}) — tempel key baru untuk mengganti`
+                  : "AIza... (Opsional — khusus suara dubbing Gemini TTS)"
+              }
+              className="ui-input h-9 w-full rounded-md pr-9 pl-9 font-mono-num text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => setShowVoiceKey((v) => !v)}
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+              aria-label={showVoiceKey ? "Sembunyikan kunci suara" : "Tampilkan kunci suara"}
+            >
+              {showVoiceKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={isTestingVoiceKey || (!voiceKeyInput.trim() && !byokStatus.geminiTtsConfigured)}
+              onClick={handleTestVoiceKey}
+              className="ui-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              {isTestingVoiceKey && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Tes Kunci
+            </button>
+            <button
+              type="button"
+              disabled={isSavingVoiceKey || !voiceKeyInput.trim()}
+              onClick={handleSaveVoiceKey}
+              className="ui-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              {isSavingVoiceKey && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Simpan Kunci Suara
+            </button>
+            {byokStatus.geminiTtsConfigured && (
+              <button
+                type="button"
+                onClick={handleDeleteVoiceKey}
+                className="ui-btn-secondary flex h-9 w-9 items-center justify-center rounded-md cursor-pointer"
+                style={{ color: "var(--danger)" }}
+                title="Hapus kunci khusus suara"
+                aria-label="Hapus kunci khusus suara"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {voiceTestResult && (
+          <div
+            className="flex items-start gap-2 rounded-md p-2.5 text-xs"
+            style={{
+              backgroundColor: voiceTestResult.ok ? "var(--success-soft)" : "var(--danger-soft)",
+              border: `1px solid ${voiceTestResult.ok ? "var(--success)" : "var(--danger)"}`,
+              color: voiceTestResult.ok ? "var(--success)" : "var(--danger)",
+            }}
+          >
+            {voiceTestResult.ok ? (
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            )}
+            <div className="min-w-0">
+              <span className="font-semibold">{voiceTestResult.message}</span>
+              <span className="ml-1.5 font-mono-num text-[11px] opacity-80">
+                ({voiceTestResult.latencyMs} ms)
+              </span>
+            </div>
+          </div>
+        )}
+
+        {voiceErrorMsg && (
+          <div
+            className="rounded-md p-2.5 text-xs"
+            style={{
+              backgroundColor: "var(--danger-soft)",
+              border: "1px solid var(--danger)",
+              color: "var(--danger)",
+            }}
+          >
+            {voiceErrorMsg}
+          </div>
+        )}
+
+        {voiceSavedNotice && (
+          <div
+            className="rounded-md p-2.5 text-xs"
+            style={{
+              backgroundColor: "var(--success-soft)",
+              border: "1px solid var(--success)",
+              color: "var(--success)",
+            }}
+          >
+            {voiceSavedNotice}
+          </div>
+        )}
       </div>
     </div>
   );

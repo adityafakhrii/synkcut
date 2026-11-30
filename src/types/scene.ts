@@ -521,6 +521,8 @@ export interface ByokStatus {
   activeProvider: ByokProvider;
   onboardingCompleted: boolean;
   providers: Record<ByokProvider, ProviderKeyInfo>;
+  geminiTtsConfigured?: boolean;
+  geminiTtsMaskedKey?: string | null;
 }
 
 export interface ConnectionTestResult {

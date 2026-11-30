@@ -8,6 +8,7 @@ use tauri::{AppHandle, Manager};
 
 const SERVICE_NAME: &str = "id.synkcut.studio.byok";
 pub const PROVIDERS: [&str; 4] = ["gemini", "openai", "openrouter", "custom"];
+pub const GEMINI_TTS_KEY_SLOT: &str = "gemini_tts";
 
 /// Verified fast, JSON-capable Gemini models (ordered by live speed & reliability).
 pub const GEMINI_FALLBACK_MODELS: [&str; 6] = [
@@ -114,6 +115,8 @@ pub struct ByokStatus {
     pub active_provider: String,
     pub onboarding_completed: bool,
     pub providers: HashMap<String, ProviderKeyInfo>,
+    pub gemini_tts_configured: bool,
+    pub gemini_tts_masked_key: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -196,7 +199,7 @@ fn write_config(app: &AppHandle, config: &StoredAppConfig) -> Result<(), String>
 
 fn get_keyring_entry(provider: &str) -> Result<Entry, String> {
     Entry::new(SERVICE_NAME, provider)
-        .map_err(|e| format!("Gagal membuka Windows Credential Manager: {e}"))
+        .map_err(|e| format!("Gagal membuka penyimpanan kunci aman lokal: {e}"))
 }
 
 pub fn read_stored_key(provider: &str) -> Option<String> {
@@ -205,6 +208,13 @@ pub fn read_stored_key(provider: &str) -> Option<String> {
         Ok(val) if !val.trim().is_empty() => Some(val),
         _ => None,
     }
+}
+
+/// Resolves the Gemini API key for Voice/TTS & audio word alignment:
+/// 1) Dedicated optional `gemini_tts` voice key (if set),
+/// 2) Main `gemini` provider key (fallback).
+pub fn read_gemini_voice_key() -> Option<String> {
+    read_stored_key(GEMINI_TTS_KEY_SLOT).or_else(|| read_stored_key("gemini"))
 }
 
 pub fn effective_model(cfg: &StoredAppConfig, provider: &str) -> String {
@@ -446,10 +456,14 @@ pub fn get_byok_status(app: AppHandle) -> ByokStatus {
         );
     }
 
+    let tts_key = read_stored_key(GEMINI_TTS_KEY_SLOT);
+
     ByokStatus {
         active_provider: cfg.active_provider,
         onboarding_completed: cfg.onboarding_completed,
         providers: map,
+        gemini_tts_configured: tts_key.is_some(),
+        gemini_tts_masked_key: tts_key.as_deref().map(mask_api_key),
     }
 }
 
@@ -574,6 +588,81 @@ pub fn delete_byok_key(app: AppHandle, provider: String) -> Result<ByokStatus, S
         let _ = write_config(&app, &cfg);
     }
     Ok(get_byok_status(app))
+}
+
+#[tauri::command]
+pub fn save_gemini_voice_key(app: AppHandle, api_key: String) -> Result<ByokStatus, String> {
+    let trimmed = api_key.trim();
+    if trimmed.len() < 8 {
+        return Err("API Key Gemini Suara terlalu pendek. Pastikan kamu menyalin key secara utuh.".to_string());
+    }
+    let entry = get_keyring_entry(GEMINI_TTS_KEY_SLOT)?;
+    entry
+        .set_password(trimmed)
+        .map_err(|e| format!("Gagal menyimpan API Key Gemini Suara: {e}"))?;
+    Ok(get_byok_status(app))
+}
+
+#[tauri::command]
+pub fn delete_gemini_voice_key(app: AppHandle) -> Result<ByokStatus, String> {
+    if let Ok(entry) = get_keyring_entry(GEMINI_TTS_KEY_SLOT) {
+        let _ = entry.delete_credential();
+    }
+    Ok(get_byok_status(app))
+}
+
+#[tauri::command]
+pub async fn test_gemini_voice_key(api_key: Option<String>) -> Result<ConnectionTestResult, String> {
+    let resolved_key = match api_key.as_deref().map(str::trim) {
+        Some(k) if !k.is_empty() => k.to_string(),
+        _ => read_stored_key(GEMINI_TTS_KEY_SLOT).ok_or_else(|| {
+            "Masukkan API Key Google Gemini khusus suara terlebih dahulu.".to_string()
+        })?,
+    };
+
+    let started = Instant::now();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Gagal membuat HTTP client: {e}"))?;
+
+    let res = client
+        .get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=20")
+        .header("x-goog-api-key", &resolved_key)
+        .send()
+        .await;
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    match res {
+        Ok(resp) if resp.status().is_success() => Ok(ConnectionTestResult {
+            ok: true,
+            provider: "gemini_tts".to_string(),
+            latency_ms,
+            message: "API Key Google Gemini khusus suara aktif & siap dipakai.".to_string(),
+            detail: Some("Gemini Native TTS".to_string()),
+            resolved_model: Some("gemini-2.5-flash-preview-tts".to_string()),
+        }),
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let detail = resp.text().await.unwrap_or_default();
+            Ok(ConnectionTestResult {
+                ok: false,
+                provider: "gemini_tts".to_string(),
+                latency_ms,
+                message: format!("API Key Gemini Suara ditolak (HTTP {status}). Periksa kembali key kamu."),
+                detail: Some(detail.chars().take(180).collect()),
+                resolved_model: None,
+            })
+        }
+        Err(e) => Ok(ConnectionTestResult {
+            ok: false,
+            provider: "gemini_tts".to_string(),
+            latency_ms,
+            message: "Gagal terhubung ke Google Gemini API. Cek koneksi internet.".to_string(),
+            detail: Some(e.without_url().to_string()),
+            resolved_model: None,
+        }),
+    }
 }
 
 #[tauri::command]

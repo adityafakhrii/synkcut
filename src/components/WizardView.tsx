@@ -207,8 +207,11 @@ export default function WizardView({
   const [footageClips, setFootageClips] = useState<FootageInputItem[]>([]);
   const [isLoadingFootage, setIsLoadingFootage] = useState(false);
   const [audioTab, setAudioTab] = useState<"tts" | "recorded">("tts");
+  const hasGeminiVoice = Boolean(
+    byokStatus.geminiTtsConfigured || byokStatus.providers.gemini?.configured
+  );
   const [ttsEngine, setTtsEngine] = useState<"gemini" | "openai" | "windows_offline">(
-    byokStatus.providers.gemini?.configured
+    hasGeminiVoice
       ? "gemini"
       : byokStatus.providers.openai?.configured
         ? "openai"
@@ -216,7 +219,7 @@ export default function WizardView({
   );
   const [ttsVoice, setTtsVoice] = useState(() => {
     const bk = loadBrandKit();
-    return byokStatus.providers.openai?.configured && !byokStatus.providers.gemini?.configured
+    return byokStatus.providers.openai?.configured && !hasGeminiVoice
       ? "nova"
       : bk.defaultVoice || "Kore";
   });

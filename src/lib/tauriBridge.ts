@@ -522,6 +522,55 @@ export async function testByokConnection(
   });
 }
 
+export async function saveGeminiVoiceKey(apiKey: string): Promise<ByokStatus> {
+  const trimmed = apiKey.trim();
+  if (!isTauriRuntime()) {
+    const cur = readBrowserByok();
+    const next: ByokStatus = {
+      ...cur,
+      geminiTtsConfigured: trimmed.length >= 8,
+      geminiTtsMaskedKey:
+        trimmed.length >= 8 ? `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}` : null,
+    };
+    localStorage.setItem(BROWSER_BYOK_KEY, JSON.stringify(next));
+    return next;
+  }
+  return invoke<ByokStatus>("save_gemini_voice_key", { apiKey: trimmed });
+}
+
+export async function deleteGeminiVoiceKey(): Promise<ByokStatus> {
+  if (!isTauriRuntime()) {
+    const cur = readBrowserByok();
+    const next: ByokStatus = {
+      ...cur,
+      geminiTtsConfigured: false,
+      geminiTtsMaskedKey: null,
+    };
+    localStorage.setItem(BROWSER_BYOK_KEY, JSON.stringify(next));
+    return next;
+  }
+  return invoke<ByokStatus>("delete_gemini_voice_key");
+}
+
+export async function testGeminiVoiceKey(apiKey?: string): Promise<ConnectionTestResult> {
+  if (!isTauriRuntime()) {
+    const ok = Boolean(apiKey && apiKey.trim().length >= 8);
+    return {
+      ok,
+      provider: "gemini",
+      latencyMs: 38,
+      message: ok
+        ? "Mode preview browser: kunci Gemini Suara valid."
+        : "API Key Gemini Suara terlalu pendek.",
+      detail: "Browser preview",
+      resolvedModel: "gemini-2.5-flash-preview-tts",
+    };
+  }
+  return invoke<ConnectionTestResult>("test_gemini_voice_key", {
+    apiKey: apiKey?.trim() ? apiKey.trim() : null,
+  });
+}
+
 /* ---------------- Local My Projects ---------------- */
 
 function readBrowserProjects(): Record<string, SynkcutProject> {

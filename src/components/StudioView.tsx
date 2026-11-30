@@ -1294,11 +1294,12 @@ export default function StudioView({
     setIsGeneratingTts(true);
     const before = baseProj;
     try {
-      const engine = byokStatus.providers.gemini?.configured
-        ? "gemini"
-        : byokStatus.providers.openai?.configured
-          ? "openai"
-          : "windows_offline";
+      const engine =
+        byokStatus.geminiTtsConfigured || byokStatus.providers.gemini?.configured
+          ? "gemini"
+          : byokStatus.providers.openai?.configured
+            ? "openai"
+            : "windows_offline";
       const voiceName = engine === "openai" ? "nova" : "Kore";
       const res = await generateTtsAudio({
         text: fullText,
