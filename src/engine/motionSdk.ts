@@ -1183,7 +1183,7 @@ export function createMotionSdk(state: BeatRenderState) {
       ctx.restore();
     },
 
-    /** Agency-grade Hero Stat Card with radial glow, animated counter, label, and delta badge */
+    /** Agency-grade Hero Stat Card with strict safe-zone bounds & zero text collision */
     drawStatHero(
       ctx: CanvasRenderingContext2D,
       st: BeatRenderState,
@@ -1203,29 +1203,32 @@ export function createMotionSdk(state: BeatRenderState) {
     ) {
       const enter = spring(st.frame, st.fps, { stiffness: 185, damping: 18 });
       const countP = clamp(opts.progress ?? clamp(st.progress * 1.65, 0, 1));
-      const cy = opts.cy ?? st.height * 0.455;
+      const safeTop = st.height * 0.22;
+      const safeBottom = st.height * 0.71;
       const cardW = st.width * 0.84;
-      const cardH = st.height * 0.34;
+      const cardH = Math.min(safeBottom - safeTop, st.height * 0.34);
+      const rawCy = opts.cy ?? st.height * 0.455;
+      const cy = clamp(rawCy, safeTop + cardH / 2, safeBottom - cardH / 2);
       const x = (st.width - cardW) / 2;
-      const y = cy - cardH / 2 + (1 - enter) * 44 * st.u;
+      const y = cy - cardH / 2 + (1 - enter) * 36 * st.u;
       const accent = opts.accentColor || P.accentPrimary;
 
       ctx.save();
       ctx.globalAlpha = clamp(enter * 1.5, 0, 1);
 
       // Ambient spotlight behind hero card
-      const glow = ctx.createRadialGradient(st.width / 2, cy, 10 * st.u, st.width / 2, cy, cardW * 0.62);
-      glow.addColorStop(0, withAlpha(accent, design.isLight ? 0.18 : 0.28));
+      const glow = ctx.createRadialGradient(st.width / 2, cy, 10 * st.u, st.width / 2, cy, cardW * 0.58);
+      glow.addColorStop(0, withAlpha(accent, design.isLight ? 0.14 : 0.22));
       glow.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = glow;
-      ctx.fillRect(0, cy - cardH, st.width, cardH * 2);
+      ctx.fillRect(0, cy - cardH * 0.8, st.width, cardH * 1.6);
 
-      // Layered glass/editorial card
-      ctx.shadowColor = design.isLight ? "rgba(15,23,42,0.12)" : "rgba(0,0,0,0.45)";
-      ctx.shadowBlur = 42 * st.u;
-      ctx.shadowOffsetY = 18 * st.u;
+      // Layered editorial card
+      ctx.shadowColor = design.isLight ? "rgba(15,23,42,0.10)" : "rgba(0,0,0,0.42)";
+      ctx.shadowBlur = 36 * st.u;
+      ctx.shadowOffsetY = 14 * st.u;
       ctx.fillStyle = P.surfaceBg;
-      drawRoundRect(ctx, x, y, cardW, cardH, 32 * st.u);
+      drawRoundRect(ctx, x, y, cardW, cardH, 28 * st.u);
       ctx.fill();
       ctx.shadowColor = "transparent";
 
@@ -1233,54 +1236,70 @@ export function createMotionSdk(state: BeatRenderState) {
       ctx.lineWidth = 2.5 * st.u;
       ctx.stroke();
 
+      // Clip interior so nothing bleeds outside card
+      ctx.save();
+      drawRoundRect(ctx, x, y, cardW, cardH, 28 * st.u);
+      ctx.clip();
+
       // Top accent strip
       ctx.fillStyle = accent;
       drawRoundRect(ctx, x + 36 * st.u, y, cardW - 72 * st.u, 6 * st.u, 3 * st.u);
       ctx.fill();
 
-      // Optional eyebrow
+      // Optional eyebrow (top band)
       if (opts.eyebrow) {
         ctx.fillStyle = P.textSecondary;
-        ctx.font = font("mono", 700, 24 * st.u);
+        ctx.font = font("mono", 700, 22 * st.u);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(opts.eyebrow.toUpperCase(), st.width / 2, y + 66 * st.u, cardW - 64 * st.u);
+        ctx.fillText(opts.eyebrow.toUpperCase(), st.width / 2, y + cardH * 0.14, cardW - 64 * st.u);
       }
 
-      // Giant animated counter
+      // Giant animated counter (strict middle band)
       const val = lerp(opts.from ?? 0, opts.value, ease.outExpo(countP));
       const dec = opts.decimals ?? (Math.abs(opts.value) < 10 && !Number.isInteger(opts.value) ? 1 : 0);
       const formatted =
         dec > 0 ? val.toFixed(dec).replace(".", ",") : Math.round(val).toLocaleString("id-ID");
       const numStr = `${opts.prefix ?? ""}${formatted}${opts.suffix ?? ""}`;
-      const numSize = fitText(ctx, numStr, cardW - 84 * st.u, 152 * st.u, 72 * st.u, resolveDesignFont(design, "display"), 900);
+      const maxNumSize = Math.min(136 * st.u, cardH * 0.28);
+      const numSize = fitText(ctx, numStr, cardW - 84 * st.u, maxNumSize, 60 * st.u, resolveDesignFont(design, "display"), 900);
       ctx.font = font("display", 900, numSize);
       ctx.fillStyle = accent;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(numStr, st.width / 2, y + cardH * 0.45, cardW - 64 * st.u);
+      const numY = y + cardH * (opts.eyebrow ? 0.43 : 0.39);
+      ctx.fillText(numStr, st.width / 2, numY, cardW - 64 * st.u);
 
-      // Subtitle label
+      // Subtitle label (strictly below counter, capped to 2 lines with safe clearance above bottom)
       ctx.fillStyle = P.textPrimary;
-      ctx.font = font("heading", 700, 34 * st.u);
+      const labelFs = Math.min(30 * st.u, cardH * 0.085);
+      ctx.font = font("heading", 700, labelFs);
       const labelLines = wrapText(ctx, opts.label, cardW - 96 * st.u).slice(0, 2);
+      const labelStartY = Math.max(numY + numSize * 0.56 + 24 * st.u, y + cardH * 0.68);
+      const lineStep = labelFs * 1.24;
       labelLines.forEach((line, i) => {
-        ctx.fillText(line, st.width / 2, y + cardH * 0.72 + i * 40 * st.u, cardW - 80 * st.u);
+        const ly = labelStartY + i * lineStep;
+        if (ly + labelFs * 0.5 <= y + cardH - (opts.delta ? 40 * st.u : 18 * st.u)) {
+          ctx.fillText(line, st.width / 2, ly, cardW - 80 * st.u);
+        }
       });
+      ctx.restore();
 
-      // Optional delta pill
+      // Optional delta badge (crisp rounded tag sitting cleanly at bottom edge)
       if (opts.delta) {
         const dp = spring(st.frame, st.fps, { stiffness: 200, damping: 16, delay: 8 });
         ctx.save();
         ctx.globalAlpha = clamp(dp, 0, 1);
-        ctx.font = font("mono", 800, 25 * st.u);
-        const dw = ctx.measureText(opts.delta).width + 44 * st.u;
-        const dh = 46 * st.u;
+        ctx.font = font("mono", 800, 22 * st.u);
+        const dw = Math.min(cardW * 0.72, ctx.measureText(opts.delta).width + 36 * st.u);
+        const dh = 40 * st.u;
         const dy2 = y + cardH - dh / 2;
         ctx.fillStyle = P.accentSecondary || accent;
-        drawRoundRect(ctx, st.width / 2 - dw / 2, dy2, dw, dh, dh / 2);
+        drawRoundRect(ctx, st.width / 2 - dw / 2, dy2, dw, dh, 10 * st.u);
         ctx.fill();
         ctx.fillStyle = P.accentInk || "#0B0F17";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
         ctx.fillText(opts.delta, st.width / 2, dy2 + dh / 2 + 1 * st.u, dw - 20 * st.u);
         ctx.restore();
       }
@@ -1288,7 +1307,7 @@ export function createMotionSdk(state: BeatRenderState) {
       ctx.restore();
     },
 
-    /** Agency-grade Animated Comparison Bar Chart inside an editorial card */
+    /** Agency-grade Animated Comparison Bar Chart with guaranteed non-overlapping rows & safe bottom */
     drawComparisonBars(
       ctx: CanvasRenderingContext2D,
       st: BeatRenderState,
@@ -1300,13 +1319,24 @@ export function createMotionSdk(state: BeatRenderState) {
         h?: number;
       }
     ) {
-      const items = Array.isArray(opts.items) ? opts.items.slice(0, 5) : [];
-      if (items.length === 0) return;
+      const rawItems = Array.isArray(opts.items) ? opts.items.slice(0, 5) : [];
+      if (rawItems.length === 0) return;
       const enter = spring(st.frame, st.fps, { stiffness: 190, damping: 20 });
+      const safeTop = st.height * 0.22;
+      const safeBottom = st.height * 0.72;
       const cardW = st.width * 0.86;
-      const cardH = opts.h ?? st.height * 0.41;
+      const cardH = Math.min(safeBottom - safeTop, Math.max(280 * st.u, opts.h ?? st.height * 0.41));
+      let baseY = opts.y ?? st.height * 0.26;
+      if (baseY + cardH > safeBottom) {
+        baseY = Math.max(safeTop, safeBottom - cardH);
+      }
       const x = (st.width - cardW) / 2;
-      const y = (opts.y ?? st.height * 0.26) + (1 - enter) * 32 * st.u;
+      const y = baseY + (1 - enter) * 28 * st.u;
+
+      const topOffset = opts.title ? 86 * st.u : 32 * st.u;
+      const availH = Math.max(120 * st.u, cardH - topOffset - 28 * st.u);
+      const maxFitRows = Math.max(1, Math.floor(availH / (66 * st.u)));
+      const items = rawItems.slice(0, Math.min(rawItems.length, maxFitRows));
       const maxVal = Math.max(1, ...items.map((it) => Math.abs(Number(it.value) || 0)));
 
       ctx.save();
@@ -1314,31 +1344,33 @@ export function createMotionSdk(state: BeatRenderState) {
 
       // Card container
       ctx.shadowColor = design.isLight ? "rgba(15,23,42,0.1)" : "rgba(0,0,0,0.42)";
-      ctx.shadowBlur = 34 * st.u;
-      ctx.shadowOffsetY = 14 * st.u;
+      ctx.shadowBlur = 32 * st.u;
+      ctx.shadowOffsetY = 12 * st.u;
       ctx.fillStyle = P.surfaceBg;
-      drawRoundRect(ctx, x, y, cardW, cardH, 28 * st.u);
+      drawRoundRect(ctx, x, y, cardW, cardH, 24 * st.u);
       ctx.fill();
       ctx.shadowColor = "transparent";
       ctx.strokeStyle = P.surfaceBorder;
       ctx.lineWidth = 2 * st.u;
       ctx.stroke();
 
-      let topOffset = 34 * st.u;
+      // Clip interior
+      drawRoundRect(ctx, x, y, cardW, cardH, 24 * st.u);
+      ctx.clip();
+
       if (opts.title) {
         ctx.fillStyle = P.textPrimary;
-        ctx.font = font("heading", 800, 32 * st.u);
+        ctx.font = font("heading", 800, 30 * st.u);
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        ctx.fillText(opts.title, x + 36 * st.u, y + 30 * st.u, cardW - 72 * st.u);
-        topOffset = 88 * st.u;
+        ctx.fillText(opts.title, x + 34 * st.u, y + 28 * st.u, cardW - 68 * st.u);
       }
 
-      const padX = 36 * st.u;
+      const padX = 34 * st.u;
       const innerW = cardW - padX * 2;
-      const availH = cardH - topOffset - 34 * st.u;
       const rowH = availH / items.length;
-      const barH = Math.min(36 * st.u, Math.max(20 * st.u, rowH * 0.38));
+      const barH = Math.min(30 * st.u, Math.max(16 * st.u, rowH * 0.32));
+      const labelFs = Math.min(24 * st.u, Math.max(18 * st.u, rowH * 0.28));
 
       items.forEach((it, idx) => {
         const sp = stagger(idx, 5, st.frame, st.fps, { stiffness: 170, damping: 18 });
@@ -1346,18 +1378,19 @@ export function createMotionSdk(state: BeatRenderState) {
         const ry = y + topOffset + idx * rowH;
         const barCol = it.color || (it.highlight ? P.accentSecondary : P.accentPrimary);
 
-        // Label + Value row
-        ctx.font = font("heading", it.highlight ? 800 : 700, 26 * st.u);
+        // Label (left 62%) + Value (right 34%) — guaranteed non-overlapping
+        const textBaselineY = ry + rowH * 0.40;
+        ctx.font = font("heading", it.highlight ? 800 : 700, labelFs);
         ctx.fillStyle = it.highlight ? P.textPrimary : P.textSecondary;
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
-        ctx.fillText(it.label, x + padX, ry + rowH * 0.42, innerW * 0.66);
+        ctx.fillText(it.label, x + padX, textBaselineY, innerW * 0.62);
 
         const disp = it.displayValue ?? Math.round(it.value * clamp(sp, 0, 1)).toLocaleString("id-ID");
-        ctx.font = font("mono", 800, 26 * st.u);
+        ctx.font = font("mono", 800, labelFs);
         ctx.fillStyle = it.highlight ? barCol : P.textPrimary;
         ctx.textAlign = "right";
-        ctx.fillText(disp, x + cardW - padX, ry + rowH * 0.42);
+        ctx.fillText(disp, x + cardW - padX, textBaselineY, innerW * 0.34);
 
         // Track
         const by = ry + rowH * 0.48;
@@ -1365,7 +1398,7 @@ export function createMotionSdk(state: BeatRenderState) {
         drawRoundRect(ctx, x + padX, by, innerW, barH, barH / 2);
         ctx.fill();
 
-        // Filled bar with gradient
+        // Filled bar
         const bw = Math.max(barH, innerW * fillRatio);
         const grad = ctx.createLinearGradient(x + padX, by, x + padX + bw, by);
         grad.addColorStop(0, withAlpha(barCol, 0.78));
@@ -1378,7 +1411,7 @@ export function createMotionSdk(state: BeatRenderState) {
       ctx.restore();
     },
 
-    /** High-contrast 2-Column Split Comparison (Before vs After / Old vs New) with VS badge */
+    /** High-contrast 2-Column Split Comparison with interior clipping & zero overflow */
     drawSplitCompare(
       ctx: CanvasRenderingContext2D,
       st: BeatRenderState,
@@ -1391,12 +1424,17 @@ export function createMotionSdk(state: BeatRenderState) {
     ) {
       const enterL = spring(st.frame, st.fps, { stiffness: 185, damping: 18, delay: 0 });
       const enterR = spring(st.frame, st.fps, { stiffness: 185, damping: 18, delay: 6 });
+      const safeTop = st.height * 0.22;
+      const safeBottom = st.height * 0.72;
       const totalW = st.width * 0.88;
       const gap = 22 * st.u;
       const colW = (totalW - gap) / 2;
-      const cardH = opts.h ?? st.height * 0.42;
+      const cardH = Math.min(safeBottom - safeTop, Math.max(300 * st.u, opts.h ?? st.height * 0.42));
       const startX = (st.width - totalW) / 2;
-      const baseY = opts.y ?? st.height * 0.255;
+      let baseY = opts.y ?? st.height * 0.255;
+      if (baseY + cardH > safeBottom) {
+        baseY = Math.max(safeTop, safeBottom - cardH);
+      }
       const rAccent = opts.right.accent || P.accentPrimary;
 
       const drawCol = (
@@ -1407,66 +1445,77 @@ export function createMotionSdk(state: BeatRenderState) {
       ) => {
         ctx.save();
         ctx.globalAlpha = clamp(enter * 1.4, 0, 1);
-        const ox = (1 - enter) * (isRight ? 40 : -40) * st.u;
+        const ox = (1 - enter) * (isRight ? 36 : -36) * st.u;
         const x = cx + ox;
 
         ctx.fillStyle = isRight
           ? withAlpha(rAccent, design.isLight ? 0.12 : 0.14)
           : P.surfaceBg;
-        drawRoundRect(ctx, x, baseY, colW, cardH, 26 * st.u);
+        drawRoundRect(ctx, x, baseY, colW, cardH, 24 * st.u);
         ctx.fill();
         ctx.strokeStyle = isRight ? withAlpha(rAccent, 0.75) : P.surfaceBorder;
-        ctx.lineWidth = (isRight ? 3 : 2) * st.u;
+        ctx.lineWidth = (isRight ? 2.8 : 2) * st.u;
         ctx.stroke();
 
-        let cy = baseY + 34 * st.u;
+        // Clip interior so bullets/text NEVER overflow past card border
+        drawRoundRect(ctx, x, baseY, colW, cardH, 24 * st.u);
+        ctx.clip();
+
+        const padX = 24 * st.u;
+        const innerW = colW - padX * 2;
+        const maxBottomY = baseY + cardH - 20 * st.u;
+        let cy = baseY + 28 * st.u;
+
         if (data.badge) {
-          ctx.font = font("mono", 800, 21 * st.u);
+          ctx.font = font("mono", 800, 19 * st.u);
           ctx.fillStyle = isRight ? rAccent : P.textSecondary;
           ctx.textAlign = "left";
           ctx.textBaseline = "top";
-          ctx.fillText(data.badge.toUpperCase(), x + 28 * st.u, cy, colW - 56 * st.u);
-          cy += 38 * st.u;
+          ctx.fillText(data.badge.toUpperCase(), x + padX, cy, innerW - 22 * st.u);
+          cy += 32 * st.u;
         }
 
-        ctx.font = font("heading", 900, 34 * st.u);
+        ctx.font = font("heading", 900, 30 * st.u);
         ctx.fillStyle = P.textPrimary;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        const tLines = wrapText(ctx, data.title, colW - 56 * st.u).slice(0, 2);
+        const tLines = wrapText(ctx, data.title, innerW).slice(0, 2);
         tLines.forEach((ln) => {
-          ctx.fillText(ln, x + 28 * st.u, cy, colW - 56 * st.u);
-          cy += 42 * st.u;
+          ctx.fillText(ln, x + padX, cy, innerW);
+          cy += 37 * st.u;
         });
 
         if (data.value) {
-          cy += 10 * st.u;
-          const vSize = fitText(ctx, data.value, colW - 56 * st.u, 64 * st.u, 36 * st.u, resolveDesignFont(design, "display"), 900);
+          cy += 8 * st.u;
+          const vSize = fitText(ctx, data.value, innerW, 54 * st.u, 30 * st.u, resolveDesignFont(design, "display"), 900);
           ctx.font = font("display", 900, vSize);
           ctx.fillStyle = isRight ? rAccent : P.textSecondary;
-          ctx.fillText(data.value, x + 28 * st.u, cy, colW - 56 * st.u);
-          cy += vSize + 24 * st.u;
+          ctx.fillText(data.value, x + padX, cy, innerW);
+          cy += vSize + 20 * st.u;
         } else {
-          cy += 18 * st.u;
+          cy += 14 * st.u;
         }
 
         const bullets = Array.isArray(data.bullets) ? data.bullets.slice(0, 4) : [];
-        ctx.font = font("body", 600, 24 * st.u);
+        ctx.font = font("body", 600, 22 * st.u);
         bullets.forEach((b, bi) => {
+          if (cy + 28 * st.u > maxBottomY) return;
           const bp = stagger(bi + (isRight ? 2 : 0), 4, st.frame, st.fps);
           ctx.save();
           ctx.globalAlpha = clamp(bp, 0, 1);
           ctx.fillStyle = isRight ? rAccent : P.textSecondary;
           ctx.beginPath();
-          ctx.arc(x + 36 * st.u, cy + 14 * st.u, 5 * st.u, 0, Math.PI * 2);
+          ctx.arc(x + padX + 6 * st.u, cy + 12 * st.u, 4.5 * st.u, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = P.textPrimary;
-          const bLines = wrapText(ctx, b, colW - 76 * st.u).slice(0, 2);
+          const bLines = wrapText(ctx, b, innerW - 24 * st.u).slice(0, 2);
           bLines.forEach((bl) => {
-            ctx.fillText(bl, x + 52 * st.u, cy, colW - 72 * st.u);
-            cy += 32 * st.u;
+            if (cy + 26 * st.u <= maxBottomY) {
+              ctx.fillText(bl, x + padX + 20 * st.u, cy, innerW - 22 * st.u);
+              cy += 28 * st.u;
+            }
           });
-          cy += 12 * st.u;
+          cy += 10 * st.u;
           ctx.restore();
         });
         ctx.restore();
@@ -1475,27 +1524,27 @@ export function createMotionSdk(state: BeatRenderState) {
       drawCol(startX, enterL, opts.left, false);
       drawCol(startX + colW + gap, enterR, opts.right, true);
 
-      // Center VS pill
+      // Center VS badge placed cleanly at top divider (never covering column text)
       const vsPop = spring(st.frame, st.fps, { stiffness: 240, damping: 14, delay: 10 });
       ctx.save();
-      ctx.translate(st.width / 2, baseY + cardH * 0.45);
-      ctx.scale(clamp(vsPop, 0, 1.15), clamp(vsPop, 0, 1.15));
+      ctx.translate(st.width / 2, baseY + 38 * st.u);
+      ctx.scale(clamp(vsPop, 0, 1.1), clamp(vsPop, 0, 1.1));
       ctx.fillStyle = P.accentSecondary || "#FACC15";
       ctx.beginPath();
-      ctx.arc(0, 0, 34 * st.u, 0, Math.PI * 2);
+      ctx.arc(0, 0, 28 * st.u, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = P.bgTop;
-      ctx.lineWidth = 6 * st.u;
+      ctx.lineWidth = 5 * st.u;
       ctx.stroke();
       ctx.fillStyle = P.accentInk || "#0B0F17";
-      ctx.font = font("display", 900, 26 * st.u);
+      ctx.font = font("display", 900, 22 * st.u);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("VS", 0, 2 * st.u);
+      ctx.fillText("VS", 0, 1 * st.u);
       ctx.restore();
     },
 
-    /** Rich Browser / Phone / Terminal Mockup with LIVE animated UI content (never an empty box!) */
+    /** Rich Browser / Phone / Terminal Mockup with safe bottom clearance & zero text overflow */
     drawDeviceMockup(
       ctx: CanvasRenderingContext2D,
       st: BeatRenderState,
@@ -1512,10 +1561,19 @@ export function createMotionSdk(state: BeatRenderState) {
     ) {
       const kind = opts.kind ?? "browser";
       const enter = spring(st.frame, st.fps, { stiffness: 180, damping: 19 });
-      const w = kind === "phone" ? st.width * 0.54 : st.width * 0.86;
-      const h = opts.h ?? (kind === "phone" ? st.height * 0.47 : st.height * 0.41);
+      const safeTop = st.height * 0.22;
+      const safeBottom = st.height * 0.72;
+      const w = kind === "phone" ? st.width * 0.58 : st.width * 0.86;
+      const h = Math.min(
+        safeBottom - safeTop,
+        Math.max(320 * st.u, opts.h ?? (kind === "phone" ? st.height * 0.46 : st.height * 0.41))
+      );
       const x = (st.width - w) / 2;
-      const y = (opts.y ?? st.height * 0.25) + (1 - enter) * 38 * st.u;
+      let baseY = opts.y ?? st.height * 0.25;
+      if (baseY + h > safeBottom) {
+        baseY = Math.max(safeTop, safeBottom - h);
+      }
+      const y = baseY + (1 - enter) * 32 * st.u;
       const loadP = clamp(opts.loadingProgress ?? clamp(st.progress * 1.4, 0.15, 0.96));
 
       ctx.save();
@@ -1612,16 +1670,20 @@ export function createMotionSdk(state: BeatRenderState) {
         ctx.fillText(m.label.toUpperCase(), mx + 16 * st.u, cy + 16 * st.u, mW - 32 * st.u);
 
         ctx.fillStyle = m.color || P.accentPrimary;
-        ctx.font = font("display", 900, 32 * st.u);
-        ctx.fillText(m.value, mx + 16 * st.u, cy + 44 * st.u, mW - 32 * st.u);
+        const mValSize = fitText(ctx, m.value, mW - 28 * st.u, 30 * st.u, 18 * st.u, resolveDesignFont(design, "display"), 900);
+        ctx.font = font("display", 900, mValSize);
+        ctx.fillText(m.value, mx + 14 * st.u, cy + 44 * st.u, mW - 28 * st.u);
       });
-      cy += mH + 24 * st.u;
+      cy += mH + 20 * st.u;
 
-      // Live waterfall / code / UI rows
-      const lines = Array.isArray(opts.lines) && opts.lines.length > 0
+      // Live waterfall / code / UI rows (strictly capped to fit inside device bottom)
+      const rawLines = Array.isArray(opts.lines) && opts.lines.length > 0
         ? opts.lines.slice(0, 5)
         : ["bundle.main.js  ·  1.8 MB", "analytics-tracker.js  ·  420 KB", "hero-banner-4k.png  ·  2.4 MB", "custom-fonts.woff2  ·  680 KB"];
-      const availRowH = Math.max(38 * st.u, (y + h - 22 * st.u - cy) / lines.length);
+      const remainH = Math.max(0, y + h - 20 * st.u - cy);
+      const maxFitLines = Math.floor(remainH / (40 * st.u));
+      const lines = rawLines.slice(0, Math.max(0, maxFitLines));
+      const availRowH = lines.length > 0 ? remainH / lines.length : 42 * st.u;
       lines.forEach((ln, li) => {
         const lp = stagger(li, 4, st.frame, st.fps);
         const ry = cy + li * availRowH;

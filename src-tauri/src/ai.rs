@@ -3161,7 +3161,10 @@ PRO 2D EDITORIAL COMPONENTS (ALWAYS PREFER THESE over bare rectangles so every f
 - `M.drawDeviceMockup(ctx, state, { kind:'browser'|'phone'|'terminal', title?, url:'https://...', loadingProgress?, metrics:[{ label:'SIZE', value:'2.5 MB' }, { label:'SCRIPT', value:'64 req' }], lines:['bundle.js · 1.8 MB', 'tracker.js · 420 KB'], y?, h? })` -> rich live UI mockup (NEVER draw an empty browser box!)
 - `M.drawNodeFlow(ctx, state, { nodes:[{ label:'Prompt User', sub:'Ketik 1 kalimat' }, { label:'Server GPU', sub:'Hitung jutaan bobot' }, { label:'Jawaban', sub:'Tampil di layar' }], activeProgress?, y?, h? })` -> animated flow with moving signal pulses!
 - `M.drawMetricGrid(ctx, state, { items:[{ label:'JS BUNDLE', value:'1.8 MB', sub:'Framework & library' }, { label:'TRACKER', value:'38+', sub:'Skrip iklan aktif' }, { label:'FONT', value:'680 KB', sub:'4 varian custom' }, { label:'MEDIA', value:'2.4 MB', sub:'Gambar resolusi 4K' }], y?, h? })` -> 2x2 Bento data grid!
-CRITICAL 3-ZONE DENSITY RULE: NEVER leave the upper half empty! Fill `y = height * 0.11 .. height * 0.24` with `M.drawEditorialHeader` (or bold pill+headline) AND fill `y = height * 0.25 .. height * 0.68` with a rich Pro Component + custom Canvas/SVG details so 60%+ of the stage looks dense, layered, and agency-grade! Keep `y = 74%..90%` clean for captions!"#;
+CRITICAL 3-ZONE & ZERO-OVERLAP RULES:
+- Top Header (`y = height * 0.11 .. height * 0.22`): call `M.drawEditorialHeader` ONCE.
+- Middle Hero Stage (`y = height * 0.24 .. height * 0.70`): call AT MOST ONE Pro Component (`drawStatHero`, `drawComparisonBars`, `drawSplitCompare`, `drawDeviceMockup`, `drawNodeFlow`, or `drawMetricGrid`) per beat — NEVER stack two Pro Components or draw extra boxes/text on top of a Pro Component!
+- Bottom Subtitle Safe Zone (`y = height * 0.73 .. height * 0.94`): keep 100% EMPTY so live kinetic captions NEVER collide with cards, icons, or labels!"#;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -3646,7 +3649,7 @@ async fn generate_single_beat_code(
         Tugasmu menulis KODE ANIMASI 2D KELAS AGENSI untuk 1 beat video pendek vertikal 9:16.\n\
         ATURAN WAJIB ANTI-SEPI:\n\
         1. Panggil `M.drawBackdrop(ctx, state)` di baris pertama.\n\
-        2. WAJIB 3-ZONE VISUAL DENSITY: Isi zona atas (`y = 0.12..0.24`) dengan `M.drawEditorialHeader` (eyebrow + headline tajam) DAN isi zona tengah (`y = 0.25..0.68`) dengan komponen kaya detail (`M.drawStatHero`, `M.drawComparisonBars`, `M.drawSplitCompare`, `M.drawDeviceMockup`, `M.drawNodeFlow`, `M.drawMetricGrid`) ditambah sentuhan Canvas 2D / `M.drawParticles` / `M.drawSpotlight` / `M.drawCursor`! DILARANG KERAS cuma menggambar 1 kotak kosong kecil di tengah layar!\n\
+        2. WAJIB 3-ZONE ANTI-TABRAKAN TEKS: Isi zona atas (`y = 0.11..0.22`) dengan `M.drawEditorialHeader` (1x saja), isi zona tengah (`y = 0.24..0.70`) dengan MAKSIMAL SATU komponen Pro (`M.drawStatHero` ATAU `M.drawComparisonBars` ATAU `M.drawSplitCompare` ATAU `M.drawDeviceMockup` ATAU `M.drawNodeFlow` ATAU `M.drawMetricGrid`) — DILARANG menumpuk 2 komponen besar atau menulis teks tambahan di atas komponen tersebut! Biarkan zona bawah (`y = 0.73..0.94`) 100% KOSONG agar tidak pernah bertabrakan dengan subtitle berjalan!\n\
         3. DILARANG KERAS memakai aset/teks dummy yang tidak nyambung — semua angka, label, & item HARUS 100% relevan dengan narasi beat ini!\n\
         4. Gunakan `const {{ width, height, u, frame, fps, progress, design }} = state; const P = design.palette;` — semua koordinat & warna WAJIB mengikuti `design.palette` (`P.accentPrimary`, `P.accentSecondary`, `P.textPrimary`, `P.surfaceBg`)!\n\
         5. Jaga area utama di `y = height * 0.11 .. height * 0.69` (JANGAN menutupi zona caption bawah `74%..90%`).\n\
