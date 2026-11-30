@@ -897,6 +897,7 @@ pub fn run() {
             audio::generate_tts_audio,
             audio::process_user_audio,
             audio::process_aroll_video,
+            audio::cut_audio_segment,
             audio_pack::get_audio_pack_catalog,
             audio_pack::ensure_audio_pack_asset
         ])

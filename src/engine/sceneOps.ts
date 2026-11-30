@@ -1060,28 +1060,73 @@ export function duplicateScene(
   };
 }
 
-export function deleteScene(project: SynkcutProject, sceneId: string): SynkcutProject {
+export function deleteScene(
+  project: SynkcutProject,
+  sceneId: string,
+  options?: { newAudioPath?: string | null }
+): SynkcutProject {
   if (project.scenes.length <= 1) return project;
-  const nextScenes = project.scenes.filter((s) => s.id !== sceneId);
-  if (nextScenes.length === project.scenes.length) return project;
-  return syncProjectTimingsAndWords(project, nextScenes);
+  const targetIdx = project.scenes.findIndex((s) => s.id === sceneId);
+  if (targetIdx < 0) return project;
+  const removed = project.scenes[targetIdx];
+  const delStart = removed.startMs;
+  const delEnd = removed.endMs;
+  const cutDur = Math.max(0, delEnd - delStart);
+
+  const nextScenes = reflowSceneTimings(project.scenes.filter((s) => s.id !== sceneId));
+  const nextTotalMs = nextScenes.length > 0 ? nextScenes[nextScenes.length - 1].endMs : 0;
+
+  const prevWords = project.voiceover?.words ?? [];
+  const nextWords: WordTimestamp[] =
+    prevWords.length > 0
+      ? prevWords
+          .filter((w) => {
+            const mid = (w.startMs + w.endMs) / 2;
+            return mid < delStart || mid >= delEnd;
+          })
+          .map((w) => {
+            if (w.startMs >= delEnd) {
+              const s = Math.max(0, Math.min(nextTotalMs, w.startMs - cutDur));
+              const e = Math.max(s, Math.min(nextTotalMs, w.endMs - cutDur));
+              return { ...w, startMs: s, endMs: e };
+            }
+            return {
+              ...w,
+              startMs: Math.max(0, Math.min(nextTotalMs, w.startMs)),
+              endMs: Math.max(0, Math.min(nextTotalMs, w.endMs)),
+            };
+          })
+      : rebuildWordsFromScenes({ ...project, scenes: nextScenes });
+
+  return {
+    ...project,
+    scenes: nextScenes,
+    voiceover: {
+      ...project.voiceover,
+      audioPath:
+        options?.newAudioPath !== undefined
+          ? options.newAudioPath
+          : project.voiceover.audioPath,
+      words: nextWords,
+    },
+  };
 }
 
 /**
  * Splits the scene covering `timeMs` into 2 clean scenes at the playhead position.
- * Preserves footage continuity by advancing `trimStartMs` on the second half!
+ * Preserves footage continuity by advancing `trimStartMs` on the second half and keeps real audio word timestamps intact.
  */
 export function splitSceneAtTime(
   project: SynkcutProject,
   timeMs: number
-): { project: SynkcutProject; newSceneId: string | null } {
+): { project: SynkcutProject; firstSceneId: string | null; newSceneId: string | null } {
   const idx = project.scenes.findIndex((s) => timeMs >= s.startMs && timeMs < s.endMs);
-  if (idx < 0) return { project, newSceneId: null };
+  if (idx < 0) return { project, firstSceneId: null, newSceneId: null };
 
   const target = project.scenes[idx];
   const totalDur = target.endMs - target.startMs;
   if (totalDur < MIN_SCENE_DURATION_MS * 2) {
-    return { project, newSceneId: null };
+    return { project, firstSceneId: null, newSceneId: null };
   }
 
   const localSplit = Math.max(
@@ -1118,16 +1163,101 @@ export function splitSceneAtTime(
     overlays: [],
   };
 
-  const nextScenes = [
+  const nextScenes = reflowSceneTimings([
     ...project.scenes.slice(0, idx),
     firstHalf,
     secondHalf,
     ...project.scenes.slice(idx + 1),
-  ];
+  ]);
+
+  const preservedWords =
+    (project.voiceover?.words?.length ?? 0) > 0
+      ? project.voiceover.words
+      : rebuildWordsFromScenes({ ...project, scenes: nextScenes });
 
   return {
-    project: syncProjectTimingsAndWords(project, nextScenes),
+    project: {
+      ...project,
+      scenes: nextScenes,
+      voiceover: {
+        ...project.voiceover,
+        words: preservedWords,
+      },
+    },
+    firstSceneId: target.id,
     newSceneId,
+  };
+}
+
+/**
+ * Un-splits / merges an adjacent pair of scenes cleanly back into one scene without shifting voiceover audio.
+ */
+export function mergeSceneWithNeighbor(
+  project: SynkcutProject,
+  sceneId: string,
+  direction: "prev" | "next" = "prev"
+): { project: SynkcutProject; mergedSceneId: string | null } {
+  if (project.scenes.length <= 1) {
+    return { project, mergedSceneId: null };
+  }
+  const idx = project.scenes.findIndex((s) => s.id === sceneId);
+  if (idx < 0) return { project, mergedSceneId: null };
+
+  let firstIdx: number;
+  let secondIdx: number;
+  if (direction === "prev" && idx > 0) {
+    firstIdx = idx - 1;
+    secondIdx = idx;
+  } else if (direction === "next" && idx + 1 < project.scenes.length) {
+    firstIdx = idx;
+    secondIdx = idx + 1;
+  } else if (idx > 0) {
+    firstIdx = idx - 1;
+    secondIdx = idx;
+  } else {
+    firstIdx = 0;
+    secondIdx = 1;
+  }
+
+  const first = project.scenes[firstIdx];
+  const second = project.scenes[secondIdx];
+  const t1 = first.text.trim();
+  const t2 = second.text.trim();
+  const mergedText =
+    !t2 || t1.toLowerCase() === t2.toLowerCase()
+      ? t1 || t2
+      : !t1
+        ? t2
+        : `${t1} ${t2}`;
+
+  const merged: SceneItem = {
+    ...first,
+    startMs: first.startMs,
+    endMs: second.endMs,
+    text: mergedText,
+  };
+
+  const nextScenes = reflowSceneTimings([
+    ...project.scenes.slice(0, firstIdx),
+    merged,
+    ...project.scenes.slice(secondIdx + 1),
+  ]);
+
+  const preservedWords =
+    (project.voiceover?.words?.length ?? 0) > 0
+      ? project.voiceover.words
+      : rebuildWordsFromScenes({ ...project, scenes: nextScenes });
+
+  return {
+    project: {
+      ...project,
+      scenes: nextScenes,
+      voiceover: {
+        ...project.voiceover,
+        words: preservedWords,
+      },
+    },
+    mergedSceneId: merged.id,
   };
 }
 

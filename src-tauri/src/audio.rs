@@ -1154,6 +1154,132 @@ pub async fn process_aroll_video(
     })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CutAudioResult {
+    pub audio_path: String,
+    pub duration_ms: u64,
+}
+
+/// Non-destructively removes `[start_ms..end_ms]` from an audio file and writes a clean PCM WAV copy
+/// with a tiny 12ms anti-click micro-fade so Undo (Ctrl+Z) can always restore the original audio.
+pub(crate) async fn cut_audio_segment_ffmpeg(
+    ffmpeg_bin: &std::path::Path,
+    input_path: &std::path::Path,
+    output_path: &std::path::Path,
+    start_ms: u64,
+    end_ms: u64,
+    total_ms: u64,
+) -> Result<u64, String> {
+    let total_s = (total_ms as f64 / 1000.0).max(0.2);
+    let s = (start_ms as f64 / 1000.0).clamp(0.0, total_s);
+    let e = (end_ms as f64 / 1000.0).clamp(s, total_s);
+    if e - s < 0.04 {
+        return Err("Rentang potongan suara terlalu pendek.".to_string());
+    }
+    let keep_head = s > 0.03;
+    let keep_tail = (total_s - e) > 0.03;
+    if !keep_head && !keep_tail {
+        return Err("Tidak bisa menghapus seluruh durasi suara.".to_string());
+    }
+
+    let filter = match (keep_head, keep_tail) {
+        (false, true) => {
+            format!("[0:a]atrim=start={e:.3},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.015[aout]")
+        }
+        (true, false) => {
+            let fade_st = (s - 0.015).max(0.0);
+            format!(
+                "[0:a]atrim=start=0:end={s:.3},asetpts=PTS-STARTPTS,afade=t=out:st={fade_st:.3}:d=0.015[aout]"
+            )
+        }
+        (true, true) => {
+            if s >= 0.08 && (total_s - e) >= 0.08 {
+                format!(
+                    "[0:a]atrim=start=0:end={s:.3},asetpts=PTS-STARTPTS[a1];\
+                     [0:a]atrim=start={e:.3},asetpts=PTS-STARTPTS[a2];\
+                     [a1][a2]acrossfade=d=0.012:c1=tri:c2=tri[aout]"
+                )
+            } else {
+                format!(
+                    "[0:a]atrim=start=0:end={s:.3},asetpts=PTS-STARTPTS[a1];\
+                     [0:a]atrim=start={e:.3},asetpts=PTS-STARTPTS[a2];\
+                     [a1][a2]concat=n=2:v=0:a=1[aout]"
+                )
+            }
+        }
+        (false, false) => unreachable!(),
+    };
+
+    let mut cmd = tokio::process::Command::new(ffmpeg_bin);
+    cmd.args([
+        "-y",
+        "-i",
+        input_path.to_string_lossy().as_ref(),
+        "-filter_complex",
+        &filter,
+        "-map",
+        "[aout]",
+        "-c:a",
+        "pcm_s16le",
+        "-ar",
+        "24000",
+        "-ac",
+        "1",
+        output_path.to_string_lossy().as_ref(),
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::piped());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let out = cmd
+        .output()
+        .await
+        .map_err(|err| format!("Gagal memotong audio via FFmpeg: {err}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("FFmpeg gagal memotong segmen audio: {stderr}"));
+    }
+
+    let expected_ms = total_ms.saturating_sub(end_ms.saturating_sub(start_ms)).max(200);
+    Ok(expected_ms)
+}
+
+#[tauri::command]
+pub async fn cut_audio_segment(
+    app: AppHandle,
+    audio_path: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<CutAudioResult, String> {
+    let trimmed = audio_path.trim();
+    if trimmed.is_empty() {
+        return Err("Path audio kosong.".to_string());
+    }
+    let src = std::path::PathBuf::from(trimmed);
+    if !src.is_file() {
+        return Err("File suara voiceover tidak ditemukan di disk.".to_string());
+    }
+    let total_ms = probe_audio_duration_ms(&app, trimmed).await.unwrap_or(end_ms);
+    let ffmpeg_bin = crate::hyperframes_export::resolve_ffmpeg_binary_pub()?;
+    let cache_dir = audio_cache_dir(&app)?;
+    let out_path = cache_dir.join(format!("vo_cut_{}.wav", now_millis()));
+
+    let approx_ms =
+        cut_audio_segment_ffmpeg(&ffmpeg_bin, &src, &out_path, start_ms, end_ms, total_ms).await?;
+    let out_str = out_path.to_string_lossy().to_string();
+    let probed_ms = probe_audio_duration_ms(&app, &out_str)
+        .await
+        .unwrap_or(approx_ms);
+
+    Ok(CutAudioResult {
+        audio_path: out_str,
+        duration_ms: probed_ms,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1283,6 +1409,49 @@ mod tests {
             assert!(
                 String::from_utf8_lossy(&verify.stderr).trim().is_empty(),
                 "jump-cut MP4 must have 0 decode errors"
+            );
+
+            let _ = std::fs::remove_dir_all(&tmp);
+        });
+    }
+
+    #[test]
+    fn test_cut_audio_segment_removes_middle_and_shortens_duration() {
+        let bin_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
+        let ffmpeg = [
+            "ffmpeg-x86_64-pc-windows-msvc.exe",
+            "ffmpeg-aarch64-apple-darwin",
+            "ffmpeg-x86_64-apple-darwin",
+            "ffmpeg",
+        ]
+        .iter()
+        .map(|n| bin_dir.join(n))
+        .find(|p| p.is_file());
+        let Some(ffmpeg) = ffmpeg else {
+            return;
+        };
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        rt.block_on(async {
+            let tmp = std::env::temp_dir().join(format!("synkcut_cut_audio_{}", now_millis()));
+            std::fs::create_dir_all(&tmp).unwrap();
+            let raw_wav = tmp.join("raw_vo.wav");
+            let cut_wav = tmp.join("cut_vo.wav");
+
+            // Create a 4.0s mono 24kHz WAV
+            let pcm = vec![0u8; 24_000 * 2 * 4];
+            std::fs::write(&raw_wav, pcm24k_to_wav(&pcm)).unwrap();
+
+            // Cut out the middle 1.5s scene [1000ms..2500ms] -> expect ~2.5s WAV
+            let approx = cut_audio_segment_ffmpeg(&ffmpeg, &raw_wav, &cut_wav, 1000, 2500, 4000)
+                .await
+                .expect("cut_audio_segment_ffmpeg");
+            assert_eq!(approx, 2500);
+            assert!(cut_wav.is_file());
+            let bytes = std::fs::metadata(&cut_wav).unwrap().len();
+            // 2.5s @ 24kHz 16-bit mono = 120,000 bytes + 44 header (minus ~12ms crossfade ~576 bytes)
+            assert!(
+                bytes > 110_000 && bytes < 126_000,
+                "cut wav byte size should be ~120KB for 2.5s, got {bytes}"
             );
 
             let _ = std::fs::remove_dir_all(&tmp);

@@ -16,6 +16,7 @@ import {
   Layers,
   Loader2,
   Maximize2,
+  Merge,
   Minimize2,
   Minus,
   Moon,
@@ -67,6 +68,7 @@ import {
   addSceneAfter,
   deleteScene,
   duplicateScene,
+  mergeSceneWithNeighbor,
   normalizeProject,
   reorderScenes,
   splitSceneAtTime,
@@ -93,6 +95,7 @@ import {
   aiPlanStoryboard,
   captureHyperframePoster,
   checkSidecars,
+  cutAudioSegment,
   ensureAudioPackAsset,
   exportRemotionProject,
   extractThumbnails,
@@ -315,7 +318,14 @@ export default function StudioView({
   const [audioPath, setAudioPath] = useState<string | null>(initialProject.voiceover.audioPath);
   const [generateDemoAudio, setGenerateDemoAudio] = useState(false);
   const [isGeneratingTts, setIsGeneratingTts] = useState(false);
+  const [isCuttingSceneAudio, setIsCuttingSceneAudio] = useState(false);
+  const [lastSplitPair, setLastSplitPair] = useState<[string, string] | null>(null);
   const [seekTick, setSeekTick] = useState(0);
+
+  // Keep studio audio player & waveform in sync whenever voiceover.audioPath changes (e.g. ripple-delete cut or Ctrl+Z Undo)
+  useEffect(() => {
+    setAudioPath(project.voiceover.audioPath ?? null);
+  }, [project.voiceover.audioPath]);
 
   // Bottom Scene Strip drag-drop
   const [draggedSceneIdx, setDraggedSceneIdx] = useState<number | null>(null);
@@ -441,6 +451,7 @@ export default function StudioView({
     const previous = pastHistory[pastHistory.length - 1];
     setPastHistory((h) => h.slice(0, -1));
     setFutureHistory((f) => [project, ...f.slice(0, 24)]);
+    setLastSplitPair(null);
     setProject(previous);
   }
 
@@ -449,6 +460,7 @@ export default function StudioView({
     const next = futureHistory[0];
     setFutureHistory((f) => f.slice(1));
     setPastHistory((h) => [...h.slice(-24), project]);
+    setLastSplitPair(null);
     setProject(next);
   }
 
@@ -1149,14 +1161,49 @@ export default function StudioView({
   }
 
   function handleSplitAtPlayhead() {
-    const { project: next, newSceneId } = splitSceneAtTime(project, currentTimeMs);
-    if (!newSceneId) {
+    const { project: next, firstSceneId, newSceneId } = splitSceneAtTime(project, currentTimeMs);
+    if (!newSceneId || !firstSceneId) {
       showToast("Geser playhead ke tengah bagian (>1,6 detik) untuk memotong");
       return;
     }
     commitProjectChange(() => next);
     setSelectedSceneId(newSceneId);
-    showToast(`Bagian dipotong di ${formatTimecode(currentTimeMs)}`);
+    setLastSplitPair([firstSceneId, newSceneId]);
+    showToast(`Bagian dipotong di ${formatTimecode(currentTimeMs)} · klik Batal Split untuk gabung lagi`);
+  }
+
+  function handleCancelLastSplit() {
+    if (!lastSplitPair) return;
+    const [firstId, secondId] = lastSplitPair;
+    const hasBoth =
+      project.scenes.some((s) => s.id === firstId) &&
+      project.scenes.some((s) => s.id === secondId);
+    if (!hasBoth) {
+      setLastSplitPair(null);
+      handleUndo();
+      return;
+    }
+    const { project: merged, mergedSceneId } = mergeSceneWithNeighbor(project, secondId, "prev");
+    if (!mergedSceneId) {
+      setLastSplitPair(null);
+      return;
+    }
+    commitProjectChange(() => merged);
+    setSelectedSceneId(mergedSceneId);
+    setLastSplitPair(null);
+    showToast("Potongan dibatalkan dan adegan digabung kembali");
+  }
+
+  function handleMergeScene(sceneId: string) {
+    if (project.scenes.length <= 1) return;
+    const idx = project.scenes.findIndex((s) => s.id === sceneId);
+    const dir: "prev" | "next" = idx > 0 ? "prev" : "next";
+    const { project: merged, mergedSceneId } = mergeSceneWithNeighbor(project, sceneId, dir);
+    if (!mergedSceneId) return;
+    commitProjectChange(() => merged);
+    setSelectedSceneId(mergedSceneId);
+    setLastSplitPair(null);
+    showToast("Adegan berhasil digabungkan kembali");
   }
 
   function handleStepScene(dir: -1 | 1) {
@@ -1242,16 +1289,54 @@ export default function StudioView({
     if (created) setCurrentTimeMs(created.startMs);
   }
 
-  function handleDeleteScene(sceneId: string) {
-    if (project.scenes.length <= 1) return;
+  async function handleDeleteScene(sceneId: string) {
+    if (project.scenes.length <= 1 || isCuttingSceneAudio) return;
     const idx = project.scenes.findIndex((s) => s.id === sceneId);
-    const next = deleteScene(project, sceneId);
+    if (idx < 0) return;
+    const target = project.scenes[idx];
+    const currentAudio = project.voiceover?.audioPath || audioPath;
+
+    setIsPlaying(false);
+    let nextAudioPath: string | null | undefined = undefined;
+    let audioWasCut = false;
+
+    if (currentAudio && isTauriRuntime()) {
+      setIsCuttingSceneAudio(true);
+      try {
+        const cutRes = await cutAudioSegment({
+          audioPath: currentAudio,
+          startMs: target.startMs,
+          endMs: target.endMs,
+        });
+        nextAudioPath = cutRes.audioPath;
+        audioWasCut = true;
+      } catch (err) {
+        console.warn("[Synkcut] Gagal memotong audio scene, menghapus scene visual saja:", err);
+      } finally {
+        setIsCuttingSceneAudio(false);
+      }
+    }
+
+    const next = deleteScene(
+      project,
+      sceneId,
+      audioWasCut ? { newAudioPath: nextAudioPath } : undefined
+    );
     commitProjectChange(() => next);
+    setLastSplitPair(null);
     const fallback = next.scenes[Math.max(0, Math.min(idx, next.scenes.length - 1))];
     if (fallback) {
       setSelectedSceneId(fallback.id);
       setCurrentTimeMs(fallback.startMs);
+      if (audioRef.current) {
+        audioRef.current.currentTime = fallback.startMs / 1000;
+      }
     }
+    showToast(
+      audioWasCut
+        ? "Scene beserta suaranya dihapus (Ctrl+Z untuk batalkan)"
+        : "Scene dihapus (Ctrl+Z untuk batalkan)"
+    );
   }
 
   function handleAdjustSceneDuration(sceneId: string, deltaMs: number) {
@@ -3094,6 +3179,30 @@ export default function StudioView({
                   <Scissors className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Potong</span>
                 </button>
+                {lastSplitPair ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelLastSplit}
+                    className="ui-btn-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold cursor-pointer"
+                    style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
+                    title="Batalkan potongan terakhir dan gabungkan adegan kembali"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Batal Split</span>
+                  </button>
+                ) : (
+                  project.scenes.length > 1 && activeScene && (
+                    <button
+                      type="button"
+                      onClick={() => handleMergeScene(activeScene.id)}
+                      className="ui-btn-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium cursor-pointer"
+                      title="Gabungkan scene ini dengan scene di sebelahnya (Un-split)"
+                    >
+                      <Merge className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Gabung</span>
+                    </button>
+                  )
+                )}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -3444,6 +3553,39 @@ export default function StudioView({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    onClick={handleSplitAtPlayhead}
+                    className="ui-btn-secondary flex h-6 w-6 items-center justify-center rounded cursor-pointer"
+                    title="Potong / split scene di posisi playhead (S)"
+                    aria-label="Potong scene"
+                  >
+                    <Scissors className="h-3 w-3" />
+                  </button>
+                  {lastSplitPair ? (
+                    <button
+                      type="button"
+                      onClick={handleCancelLastSplit}
+                      className="ui-btn-secondary inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10px] font-semibold cursor-pointer"
+                      style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
+                      title="Batalkan split terakhir"
+                    >
+                      <Undo2 className="h-3 w-3" />
+                      Batal Split
+                    </button>
+                  ) : (
+                    project.scenes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleMergeScene(activeScene.id)}
+                        className="ui-btn-secondary flex h-6 w-6 items-center justify-center rounded cursor-pointer"
+                        title="Gabungkan dengan scene sebelah (Un-split)"
+                        aria-label="Gabungkan scene"
+                      >
+                        <Merge className="h-3 w-3" />
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
                     onClick={() => handleDuplicateScene(activeScene.id)}
                     className="ui-btn-secondary flex h-6 w-6 items-center justify-center rounded cursor-pointer"
                     title="Duplikat scene"
@@ -3453,14 +3595,22 @@ export default function StudioView({
                   </button>
                   <button
                     type="button"
-                    disabled={project.scenes.length <= 1}
+                    disabled={project.scenes.length <= 1 || isCuttingSceneAudio}
                     onClick={() => handleDeleteScene(activeScene.id)}
                     className="ui-btn-secondary flex h-6 w-6 items-center justify-center rounded disabled:opacity-35 cursor-pointer"
                     style={{ color: "var(--danger)" }}
-                    title="Hapus scene"
+                    title={
+                      audioPath
+                        ? "Hapus scene beserta suaranya di bagian ini (Ctrl+Z untuk batalkan)"
+                        : "Hapus scene"
+                    }
                     aria-label="Hapus scene"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    {isCuttingSceneAudio ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3 w-3" />
+                    )}
                   </button>
                 </div>
               </div>

@@ -1359,6 +1359,23 @@ export async function processArollVideo(req: {
   });
 }
 
+export interface CutAudioResult {
+  audioPath: string;
+  durationMs: number;
+}
+
+export async function cutAudioSegment(req: {
+  audioPath: string;
+  startMs: number;
+  endMs: number;
+}): Promise<CutAudioResult> {
+  return invoke<CutAudioResult>("cut_audio_segment", {
+    audioPath: req.audioPath,
+    startMs: Math.max(0, Math.round(req.startMs)),
+    endMs: Math.max(0, Math.round(req.endMs)),
+  });
+}
+
 export async function aiGenerateHyperframeVideo(req: {
   projectTitle: string;
   format: string;
