@@ -152,35 +152,98 @@ pub async fn probe_audio_duration_ms(app: &AppHandle, path: &str) -> Result<u64,
 
 async fn synthesize_windows_offline_wav(text: &str, out_path: &PathBuf) -> Result<(), String> {
     let clean_text = text.replace('\r', " ").replace('\n', ". ");
-    // Security: NEVER interpolate user/LLM text into PowerShell code (prevents Unicode curly-quote RCE & syntax breaks!)
-    const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; \
-        $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-        $voices = $s.GetInstalledVoices() | Where-Object { $_.Enabled }; \
-        $idVoice = $voices | Where-Object { $_.VoiceInfo.Culture.Name -like 'id*' -or $_.VoiceInfo.Name -like '*Indones*' -or $_.VoiceInfo.Name -like '*Andika*' -or $_.VoiceInfo.Name -like '*Gadis*' -or $_.VoiceInfo.Name -like '*Ardi*' } | Select-Object -First 1; \
-        if ($idVoice) { $s.SelectVoice($idVoice.VoiceInfo.Name) }; \
-        $s.Rate = 1; \
-        $s.Volume = 100; \
-        $s.SetOutputToWaveFile($env:SYNKCUT_TTS_OUT); \
-        $s.Speak($env:SYNKCUT_TTS_TEXT); \
-        $s.Dispose();";
 
-    let fut = tokio::process::Command::new("powershell")
-        .kill_on_drop(true)
-        .args(["-NoProfile", "-NonInteractive", "-Command", PS_SCRIPT])
-        .env("SYNKCUT_TTS_OUT", out_path.as_os_str())
-        .env("SYNKCUT_TTS_TEXT", &clean_text)
-        .output();
+    #[cfg(target_os = "windows")]
+    {
+        // Security: NEVER interpolate user/LLM text into PowerShell code (prevents Unicode curly-quote RCE & syntax breaks!)
+        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; \
+            $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+            $voices = $s.GetInstalledVoices() | Where-Object { $_.Enabled }; \
+            $idVoice = $voices | Where-Object { $_.VoiceInfo.Culture.Name -like 'id*' -or $_.VoiceInfo.Name -like '*Indones*' -or $_.VoiceInfo.Name -like '*Andika*' -or $_.VoiceInfo.Name -like '*Gadis*' -or $_.VoiceInfo.Name -like '*Ardi*' } | Select-Object -First 1; \
+            if ($idVoice) { $s.SelectVoice($idVoice.VoiceInfo.Name) }; \
+            $s.Rate = 1; \
+            $s.Volume = 100; \
+            $s.SetOutputToWaveFile($env:SYNKCUT_TTS_OUT); \
+            $s.Speak($env:SYNKCUT_TTS_TEXT); \
+            $s.Dispose();";
 
-    let output = tokio::time::timeout(std::time::Duration::from_secs(45), fut)
-        .await
-        .map_err(|_| "Windows Offline TTS melebihi batas waktu 45 detik.".to_string())?
-        .map_err(|e| format!("Gagal menjalankan Windows Offline TTS: {e}"))?;
+        let fut = tokio::process::Command::new("powershell")
+            .kill_on_drop(true)
+            .args(["-NoProfile", "-NonInteractive", "-Command", PS_SCRIPT])
+            .env("SYNKCUT_TTS_OUT", out_path.as_os_str())
+            .env("SYNKCUT_TTS_TEXT", &clean_text)
+            .output();
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Windows Offline TTS gagal: {stderr}"));
+        let output = tokio::time::timeout(std::time::Duration::from_secs(45), fut)
+            .await
+            .map_err(|_| "Offline TTS melebihi batas waktu 45 detik.".to_string())?
+            .map_err(|e| format!("Gagal menjalankan Offline TTS: {e}"))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Offline TTS gagal: {stderr}"));
+        }
+        return Ok(());
     }
-    Ok(())
+
+    #[cfg(target_os = "macos")]
+    {
+        // macOS ships native `say` with Indonesian voice "Damayanti" (falls back to system default if unavailable)
+        let aiff_path = out_path.with_extension("aiff");
+        let run_say = |voice: Option<&str>| {
+            let mut cmd = tokio::process::Command::new("say");
+            cmd.kill_on_drop(true);
+            if let Some(v) = voice {
+                cmd.args(["-v", v]);
+            }
+            cmd.arg("-o").arg(&aiff_path).arg(&clean_text);
+            cmd.output()
+        };
+
+        let first = tokio::time::timeout(std::time::Duration::from_secs(45), run_say(Some("Damayanti")))
+            .await
+            .map_err(|_| "macOS Offline TTS melebihi batas waktu 45 detik.".to_string())?
+            .map_err(|e| format!("Gagal menjalankan macOS Offline TTS: {e}"))?;
+
+        if !first.status.success() {
+            let fallback = tokio::time::timeout(std::time::Duration::from_secs(45), run_say(None))
+                .await
+                .map_err(|_| "macOS Offline TTS melebihi batas waktu 45 detik.".to_string())?
+                .map_err(|e| format!("Gagal menjalankan macOS Offline TTS: {e}"))?;
+            if !fallback.status.success() {
+                let stderr = String::from_utf8_lossy(&fallback.stderr);
+                return Err(format!("macOS Offline TTS gagal: {stderr}"));
+            }
+        }
+
+        let ffmpeg_bin = crate::hyperframes_export::resolve_ffmpeg_binary_pub()?;
+        let conv = tokio::process::Command::new(&ffmpeg_bin)
+            .args([
+                "-y",
+                "-i",
+                aiff_path.to_string_lossy().as_ref(),
+                "-ac",
+                "1",
+                "-ar",
+                "24000",
+                out_path.to_string_lossy().as_ref(),
+            ])
+            .output()
+            .await
+            .map_err(|e| format!("Gagal konversi audio macOS TTS ke WAV: {e}"))?;
+        let _ = std::fs::remove_file(&aiff_path);
+        if !conv.status.success() {
+            let stderr = String::from_utf8_lossy(&conv.stderr);
+            return Err(format!("Konversi WAV macOS TTS gagal: {stderr}"));
+        }
+        return Ok(());
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (clean_text, out_path);
+        Err("Offline TTS bawaan hanya tersedia di Windows dan macOS. Gunakan Gemini/OpenAI TTS di Pengaturan.".to_string())
+    }
 }
 
 async fn transcribe_with_gemini(
@@ -937,21 +1000,7 @@ pub(crate) async fn run_aroll_jumpcut_ffmpeg(
         return Err("Interval speech A-Roll kosong.".to_string());
     }
 
-    let mut codec_name = "h264_mf";
-    let mut probe_cmd = Command::new(ffmpeg_bin);
-    probe_cmd
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(target_os = "windows")]
-    probe_cmd.creation_flags(0x0800_0000);
-    if let Ok(out) = probe_cmd.output().await {
-        let txt = String::from_utf8_lossy(&out.stdout);
-        if !txt.contains("h264_mf") && txt.contains("libopenh264") {
-            codec_name = "libopenh264";
-        }
-    }
+    let codec_name = crate::hyperframes_export::pick_best_h264_encoder_pub(ffmpeg_bin).await;
 
     let mut filter_parts = Vec::with_capacity(intervals.len() * 2 + 1);
     let mut concat_inputs = String::new();
@@ -1142,14 +1191,22 @@ mod tests {
 
     #[test]
     fn test_aroll_silence_detect_and_jumpcut_real_mp4() {
-        let ffmpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("binaries")
-            .join("ffmpeg-x86_64-pc-windows-msvc.exe");
-        if !ffmpeg.is_file() {
+        let bin_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
+        let ffmpeg = [
+            "ffmpeg-x86_64-pc-windows-msvc.exe",
+            "ffmpeg-aarch64-apple-darwin",
+            "ffmpeg-x86_64-apple-darwin",
+            "ffmpeg",
+        ]
+        .iter()
+        .map(|n| bin_dir.join(n))
+        .find(|p| p.is_file());
+        let Some(ffmpeg) = ffmpeg else {
             return;
-        }
+        };
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         rt.block_on(async {
+            let codec = crate::hyperframes_export::pick_best_h264_encoder_pub(&ffmpeg).await;
             let tmp = std::env::temp_dir().join(format!("synkcut_aroll_test_{}", now_millis()));
             std::fs::create_dir_all(&tmp).unwrap();
             let raw_mp4 = tmp.join("raw_aroll.mp4");
@@ -1168,7 +1225,7 @@ mod tests {
                     "-i",
                     "aevalsrc=if(lt(t\\,1.4)+gt(t\\,3.0)\\,0.35*sin(2*PI*440*t)\\,0):s=44100:d=4.5",
                     "-c:v",
-                    "h264_mf",
+                    codec,
                     "-pix_fmt",
                     "yuv420p",
                     "-c:a",

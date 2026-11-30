@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "tauri": "tauri",
-    "setup:ffmpeg": "powershell -ExecutionPolicy Bypass -File scripts/setup-ffmpeg.ps1"
+    "setup:ffmpeg": "powershell -ExecutionPolicy Bypass -File scripts/setup-ffmpeg.ps1",
+    "setup:ffmpeg:mac": "bash scripts/setup-ffmpeg-macos.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",

@@ -1796,14 +1796,20 @@ async fn analyze_youtube_via_gemini_direct(
 }
 
 fn find_yt_dlp_executable(app: &AppHandle) -> Option<PathBuf> {
+    let bin_name = if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    };
+
     if let Ok(app_dir) = app.path().app_data_dir() {
-        let local_bin = app_dir.join("bin").join("yt-dlp.exe");
+        let local_bin = app_dir.join("bin").join(bin_name);
         if local_bin.exists() {
             return Some(local_bin);
         }
     }
     if let Ok(res_dir) = app.path().resource_dir() {
-        let bundled = res_dir.join("binaries").join("yt-dlp.exe");
+        let bundled = res_dir.join("binaries").join(bin_name);
         if bundled.exists() {
             return Some(bundled);
         }
@@ -1811,6 +1817,25 @@ fn find_yt_dlp_executable(app: &AppHandle) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         if let Ok(out) = std::process::Command::new("where").arg("yt-dlp").output() {
+            if out.status.success() {
+                if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                    let p = PathBuf::from(first.trim());
+                    if p.exists() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        for p_str in ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp", "/usr/bin/yt-dlp"] {
+            let p = PathBuf::from(p_str);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+        if let Ok(out) = std::process::Command::new("which").arg("yt-dlp").output() {
             if out.status.success() {
                 if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
                     let p = PathBuf::from(first.trim());

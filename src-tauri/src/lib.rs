@@ -807,7 +807,7 @@ fn reveal_in_explorer(app: AppHandle, path: String) -> Result<(), String> {
     let canonical = std::fs::canonicalize(&path).map_err(|_| "File tidak ditemukan.".to_string())?;
     app.opener()
         .reveal_item_in_dir(canonical)
-        .map_err(|e| format!("Gagal membuka Explorer: {e}"))
+        .map_err(|e| format!("Gagal membuka folder: {e}"))
 }
 
 fn spawn_startup_temp_cleanup() {

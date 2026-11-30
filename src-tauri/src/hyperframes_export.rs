@@ -195,46 +195,164 @@ pub struct CaptureHyperframePosterRequest {
 }
 
 fn find_chromium_browser() -> Option<PathBuf> {
-    let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let candidates = [
-        PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
-        PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
-        PathBuf::from(&local_app).join(r"Google\Chrome\Application\chrome.exe"),
-        PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
-        PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
-        PathBuf::from(&local_app).join(r"Microsoft\Edge\Application\msedge.exe"),
-    ];
-    candidates.into_iter().find(|p| p.is_file())
+    #[cfg(target_os = "windows")]
+    {
+        let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let candidates = [
+            PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(&local_app).join(r"Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+            PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+            PathBuf::from(&local_app).join(r"Microsoft\Edge\Application\msedge.exe"),
+        ];
+        return candidates.into_iter().find(|p| p.is_file());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let candidates = [
+            PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            PathBuf::from("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+            PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+            PathBuf::from(&home).join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            PathBuf::from(&home).join("Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+            PathBuf::from(&home).join("Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        ];
+        return candidates.into_iter().find(|p| p.is_file());
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let candidates = [
+            PathBuf::from("/usr/bin/google-chrome"),
+            PathBuf::from("/usr/bin/chromium"),
+            PathBuf::from("/usr/bin/chromium-browser"),
+        ];
+        candidates.into_iter().find(|p| p.is_file())
+    }
 }
 
 pub(crate) fn resolve_ffmpeg_binary_pub() -> Result<PathBuf, String> {
     resolve_ffmpeg_binary()
 }
 
+pub(crate) async fn pick_best_h264_encoder_pub(ffmpeg_bin: &Path) -> &'static str {
+    let mut probe_cmd = Command::new(ffmpeg_bin);
+    probe_cmd
+        .args(["-hide_banner", "-encoders"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    probe_cmd.creation_flags(0x0800_0000);
+
+    let enc_txt = match probe_cmd.output().await {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Err(_) => String::new(),
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        if enc_txt.contains("h264_videotoolbox") {
+            return "h264_videotoolbox";
+        }
+        if enc_txt.contains("libx264") {
+            return "libx264";
+        }
+        if enc_txt.contains("libopenh264") {
+            return "libopenh264";
+        }
+        return "libx264";
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if enc_txt.contains("h264_mf") {
+            return "h264_mf";
+        }
+        if enc_txt.contains("libopenh264") {
+            return "libopenh264";
+        }
+        if enc_txt.contains("libx264") {
+            return "libx264";
+        }
+        return "h264_mf";
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if enc_txt.contains("libx264") {
+            return "libx264";
+        }
+        if enc_txt.contains("libopenh264") {
+            return "libopenh264";
+        }
+        "libx264"
+    }
+}
+
 fn resolve_ffmpeg_binary() -> Result<PathBuf, String> {
+    let candidate_names: &[&str] = if cfg!(target_os = "windows") {
+        &["ffmpeg.exe", "ffmpeg-x86_64-pc-windows-msvc.exe", "ffmpeg"]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "ffmpeg",
+            "ffmpeg-aarch64-apple-darwin",
+            "ffmpeg-x86_64-apple-darwin",
+        ]
+    } else {
+        &["ffmpeg", "ffmpeg-x86_64-unknown-linux-gnu"]
+    };
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for name in [
-                "ffmpeg.exe",
-                "ffmpeg-x86_64-pc-windows-msvc.exe",
-                "ffmpeg",
-            ] {
+            for name in candidate_names {
                 let p = dir.join(name);
                 if p.is_file() {
                     return Ok(p);
                 }
             }
+            // macOS .app bundle layout: Contents/MacOS/synkcut -> Contents/Resources/binaries/
+            #[cfg(target_os = "macos")]
+            if let Some(contents_dir) = dir.parent() {
+                for sub in ["Resources", "Resources/binaries", "MacOS"] {
+                    for name in candidate_names {
+                        let p = contents_dir.join(sub).join(name);
+                        if p.is_file() {
+                            return Ok(p);
+                        }
+                    }
+                }
+            }
             // Dev mode fallback: target/release -> src-tauri/binaries/
             if let Some(parent2) = dir.parent().and_then(Path::parent) {
-                let dev_bin = parent2
-                    .join("binaries")
-                    .join("ffmpeg-x86_64-pc-windows-msvc.exe");
-                if dev_bin.is_file() {
-                    return Ok(dev_bin);
+                for name in candidate_names {
+                    let dev_bin = parent2.join("binaries").join(name);
+                    if dev_bin.is_file() {
+                        return Ok(dev_bin);
+                    }
                 }
             }
         }
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        for sys_path in [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+        ] {
+            let p = PathBuf::from(sys_path);
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+    }
+
     Err("Sidecar FFmpeg tidak ditemukan di folder aplikasi Synkcut.".to_string())
 }
 
@@ -318,7 +436,7 @@ struct CdpSession {
 impl CdpSession {
     async fn launch(html: String, width: u32, height: u32, scale: f64) -> Result<Self, String> {
         let browser_exe = find_chromium_browser().ok_or_else(|| {
-            "Google Chrome atau Microsoft Edge tidak ditemukan di sistem Windows ini.".to_string()
+            "Google Chrome, Brave, atau Microsoft Edge tidak ditemukan di sistem ini.".to_string()
         })?;
         let (http_port, http_handle) = start_memory_http_server(html).await?;
         let cdp_port = pick_free_port().await?;
@@ -930,22 +1048,8 @@ pub async fn export_hyperframe_mp4(
         .map_err(|e| format!("Gagal membuat folder kerja export: {e}"))?;
     let silent_video_path = work_dir.join("video_only.mp4");
 
-    // Probe bundled LGPL FFmpeg encoders once: prefer fast h264_mf, fallback to pure-LGPL libopenh264
-    let mut codec_name = "h264_mf";
-    let mut probe_cmd = Command::new(&ffmpeg_bin);
-    probe_cmd
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(target_os = "windows")]
-    probe_cmd.creation_flags(0x0800_0000);
-    if let Ok(enc_out) = probe_cmd.output().await {
-        let enc_txt = String::from_utf8_lossy(&enc_out.stdout);
-        if !enc_txt.contains("h264_mf") && enc_txt.contains("libopenh264") {
-            codec_name = "libopenh264";
-        }
-    }
+    // Probe best H.264 encoder for current OS (h264_videotoolbox on Apple Silicon, h264_mf on Windows)
+    let codec_name = pick_best_h264_encoder_pub(&ffmpeg_bin).await;
 
     let bitrate = if out_w >= 1080 { "8000k" } else { "4500k" };
 
@@ -1223,14 +1327,22 @@ mod tests {
 
     #[test]
     fn test_hybrid_footage_segment_and_concat_export() {
-        let ffmpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("binaries")
-            .join("ffmpeg-x86_64-pc-windows-msvc.exe");
-        if !ffmpeg.is_file() {
+        let bin_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
+        let ffmpeg = [
+            "ffmpeg-x86_64-pc-windows-msvc.exe",
+            "ffmpeg-aarch64-apple-darwin",
+            "ffmpeg-x86_64-apple-darwin",
+            "ffmpeg",
+        ]
+        .iter()
+        .map(|n| bin_dir.join(n))
+        .find(|p| p.is_file());
+        let Some(ffmpeg) = ffmpeg else {
             return;
-        }
+        };
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         rt.block_on(async {
+            let codec = pick_best_h264_encoder_pub(&ffmpeg).await;
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_millis())
@@ -1253,7 +1365,7 @@ mod tests {
                     "-i",
                     "testsrc=duration=3:size=1280x720:rate=30",
                     "-c:v",
-                    "h264_mf",
+                    codec,
                     "-pix_fmt",
                     "yuv420p",
                     raw_broll.to_string_lossy().as_ref(),
@@ -1285,7 +1397,7 @@ mod tests {
                 720,
                 1280,
                 30,
-                "h264_mf",
+                codec,
                 "4500k",
             )
             .await
@@ -1310,7 +1422,7 @@ mod tests {
                 720,
                 1280,
                 30,
-                "h264_mf",
+                codec,
                 "4500k",
             )
             .await

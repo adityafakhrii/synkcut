@@ -154,6 +154,20 @@ function buildIco(entries) {
   return Buffer.concat([header, dir, ...entries.map((e) => e.png)]);
 }
 
+function buildIcns(chunks) {
+  const parts = chunks.map(({ type, png }) => {
+    const hdr = Buffer.alloc(8);
+    hdr.write(type, 0, 4, "ascii");
+    hdr.writeUInt32BE(8 + png.length, 4);
+    return Buffer.concat([hdr, png]);
+  });
+  const body = Buffer.concat(parts);
+  const root = Buffer.alloc(8);
+  root.write("icns", 0, 4, "ascii");
+  root.writeUInt32BE(8 + body.length, 4);
+  return Buffer.concat([root, body]);
+}
+
 const outDir = path.resolve("src-tauri/icons");
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -161,10 +175,21 @@ const png32 = renderSynkcutIcon(32);
 const png64 = renderSynkcutIcon(64);
 const png128 = renderSynkcutIcon(128);
 const png256 = renderSynkcutIcon(256);
+const png512 = renderSynkcutIcon(512);
 
 fs.writeFileSync(path.join(outDir, "32x32.png"), png32);
 fs.writeFileSync(path.join(outDir, "128x128.png"), png128);
 fs.writeFileSync(path.join(outDir, "128x128@2x.png"), png256);
+fs.writeFileSync(
+  path.join(outDir, "icon.icns"),
+  buildIcns([
+    { type: "icp5", png: png32 },
+    { type: "icp6", png: png64 },
+    { type: "ic07", png: png128 },
+    { type: "ic08", png: png256 },
+    { type: "ic09", png: png512 },
+  ])
+);
 fs.writeFileSync(
   path.join(outDir, "icon.ico"),
   buildIco([
