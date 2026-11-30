@@ -17,11 +17,9 @@ jobs:
         include:
           - platform: macos-latest
             target: aarch64-apple-darwin
-            bundles: dmg
             label: macOS-Apple-Silicon
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
-            bundles: nsis
             label: Windows-x64
 
     runs-on: ${{ matrix.platform }}
@@ -63,21 +61,63 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release
 
-      - name: Build Tauri installer (${{ matrix.label }})
-        uses: tauri-apps/tauri-action@v0
+      - name: Build Windows NSIS installer
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          npx.cmd tauri build --target x86_64-pc-windows-msvc --bundles nsis
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Synkcut_*_x64-setup.exe" "release-assets/" -Force
+          Get-ChildItem release-assets
+
+      - name: Build macOS Apple Silicon .app & package .dmg
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          npx tauri build --target aarch64-apple-darwin --bundles app
+
+          APP_PATH="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Synkcut.app"
+          test -d "${APP_PATH}"
+
+          # Ad-hoc sign so Apple Silicon macOS accepts the app bundle cleanly
+          codesign --force --deep --sign - "${APP_PATH}"
+
+          rm -rf dmg-stage release-assets
+          mkdir -p dmg-stage release-assets
+          cp -R "${APP_PATH}" dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+
+          DMG_OUT="release-assets/Synkcut_${VERSION}_aarch64.dmg"
+          hdiutil create \
+            -volname "Synkcut ${VERSION}" \
+            -srcfolder dmg-stage \
+            -ov -format UDZO \
+            "${DMG_OUT}"
+          ls -lh "${DMG_OUT}"
+
+      - name: Upload installer artifact (${{ matrix.label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: Synkcut-${{ matrix.label }}
+          path: release-assets/*
+
+      - name: Attach installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: "Synkcut ${{ github.ref_name }}"
+          body: |
+            Installer Synkcut untuk **Windows (x64)** dan **macOS Apple Silicon (M1/M2/M3/M4)**.
+
+            ### Catatan Instalasi macOS (Apple Silicon)
+            1. Buka `Synkcut_*_aarch64.dmg` dan tarik **Synkcut.app** ke folder **Applications**.
+            2. Karena build ini belum ditandatangani Apple Developer ID, jalankan sekali di Terminal sebelum membuka pertama kali:
+               ```bash
+               xattr -cr /Applications/Synkcut.app
+               ```
+          files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional Apple Developer ID signing & notarization secrets (leave empty for unsigned personal/beta .dmg):
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          tagName: v__VERSION__
-          releaseName: "Synkcut v__VERSION__"
-          releaseBody: "Installer otomatis Synkcut untuk Windows (x64) dan macOS Apple Silicon (M1/M2/M3/M4)."
-          releaseDraft: true
-          prerelease: false
-          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
