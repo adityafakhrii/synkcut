@@ -1203,6 +1203,53 @@ function drawFootageMotionHud(
     ctx.restore();
   }
 
+  // 5. Animated Bottom Editorial Ticker Marquee Strip (MX Fest energy, safely below karaoke captions)
+  {
+    const tickerH = 38 * u;
+    const tickerY = height - pad - tickerH;
+    const tickerX = pad + 26 * u;
+    const tickerW = width - (pad + 26 * u) * 2;
+    const headlineShort = extractFootageHeadline(scene);
+    const chunkText = `${handleTxt}  //  ${rightMeta}  •  ${headlineShort}  •  `;
+
+    ctx.save();
+    ctx.globalAlpha = 0.88 * enter;
+    ctx.fillStyle = "rgba(8, 11, 16, 0.72)";
+    roundRectPath(ctx, tickerX, tickerY, tickerW, tickerH, 4 * u);
+    ctx.fill();
+
+    // Crisp top accent hairline on ticker bar
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(tickerX, tickerY, tickerW * lineEnter, 2 * u);
+
+    // Subtle live status dot on left of ticker
+    const pulse = settledPreview ? 1 : 0.55 + 0.45 * Math.sin(sceneLocalMs * 0.008);
+    ctx.globalAlpha = pulse * enter;
+    ctx.beginPath();
+    ctx.arc(tickerX + 16 * u, tickerY + tickerH / 2, 4.5 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clipped scrolling uppercase marquee text
+    ctx.globalAlpha = 0.88 * enter;
+    ctx.beginPath();
+    ctx.rect(tickerX + 30 * u, tickerY, tickerW - 42 * u, tickerH);
+    ctx.clip();
+
+    ctx.font = `700 ${Math.round(17 * u)}px ${monoFont}`;
+    ctx.fillStyle = "#F1F5F9";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const chunkW = Math.max(220 * u, ctx.measureText(chunkText).width);
+    const scrollPx = settledPreview ? 0 : (sceneLocalMs * 0.095 * u) % chunkW;
+    let drawX = tickerX + 32 * u - scrollPx;
+    const maxDrawX = tickerX + tickerW + chunkW;
+    while (drawX < maxDrawX) {
+      ctx.fillText(chunkText, drawX, tickerY + tickerH / 2 + 0.5 * u);
+      drawX += chunkW;
+    }
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

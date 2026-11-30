@@ -143,6 +143,50 @@ stage.mountEditorialRender({
 ```
 NEVER use `requestAnimationFrame`, `setInterval`, `setTimeout`, `fetch`, or external CDNs."#;
 
+const HYPERFRAMES_2D_SDK_REFERENCE: &str = r#"=== SYNKCUT v3.5 HYPERFRAMES 2D MOTION ENGINE (HTML5 + CSS FLEX/GRID + SVG + GSAP 3) ===
+Write ONE complete, self-contained 1080x1920 HTML5 document (`<!DOCTYPE html>...</html>`) powered by:
+1. Local offline GSAP 3 (`<script src="./vendor/gsap.min.js"></script>`) — NEVER CDN links!
+2. CSS Flexbox / Grid layout engine so text AUTOMATICALLY reflows and NEVER overlaps other text or graphics!
+3. Crisp animated inline `<svg>` vector illustrations, data charts, device mockups, workflow diagrams, and kinetic typography masks!
+4. 100% obedience to the user's Design Reference / Brand Kit colors & mood (dark OR light — ZERO forced mascot, ZERO generic template look).
+
+EXACT AUDIO TRANSCRIPT INJECTION (MANDATORY):
+Inside `<script>`:
+```js
+const TRANSCRIPT = /*TRANSCRIPT*/null || window.__SYNKCUT_TRANSCRIPT__ || { totalDurationSec: 30, fps: 30, beats: [], words: [] };
+const BEATS = TRANSCRIPT.beats || [];
+const ALL_WORDS = TRANSCRIPT.words || [];
+const TOTAL_SEC = Math.max(4, TRANSCRIPT.totalDurationSec || 30);
+```
+
+NON-NEGOTIABLE ANTI-OVERLAP CSS ARCHITECTURE (1080x1920):
+- Wrap every Act in `.act` (`position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 36px; padding: 108px 72px 300px 72px; opacity: 0; visibility: hidden;`).
+- Why `padding-bottom: 300px`? Because `bottom: 84px..276px` is strictly reserved for the live synced Karaoke Subtitle Zone so NOTHING in any Act can EVER collide with subtitles!
+- Inside each `.act`, use 3 non-overlapping Flex children:
+  1. `.act-header` (`flex-shrink: 0`): Subtle chapter index (`20px` mono) + crisp hairline rule + bold `h1` (`58px–72px`, `line-height: 1.06`, `overflow-wrap: break-word`) + optional short deck (`26px–30px`).
+  2. `.act-stage` (`flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden;`): The Motion-First visual hero! Use rich custom animated `<svg viewBox="0 0 936 760">`, CSS Grid Bento cards, animated SVG progress rings/bar charts, realistic UI/device mockups, split before/after comparisons, or oversized masked kinetic typography.
+  3. `.act-footer` (`flex-shrink: 0`): A clean single-row editorial takeaway bar, stat badge strip, or animated accent progress rule (`22px–26px`).
+- NEVER use arbitrary `position: absolute` on body text inside `.act-stage` where two text blocks could collide! Use Flex/Grid inside cards and SVG `<g>` groups with clean spacing.
+- Visual Variety Law: EVERY Act MUST use a completely different visual archetype (e.g. Act 0 Kinetic Hero Typography + SVG Emblem -> Act 1 Animated SVG Diagram / Flow -> Act 2 Bento Metric Cards / Animated Bar Chart -> Act 3 Split Comparison / Device UI Mockup -> Act 4 Bold Climax Takeaway + Brand Stamp).
+- Continuous Motion Law: Animate every Act with GSAP 3 (`gsap.timeline({ paused: true })`):
+  * Entrance (0.0s..0.85s): staggered `fromTo` with `ease: 'back.out(1.35)'` or `'power3.out'`, SVG path stroke-draw (`strokeDashoffset` -> `0`), masked headline slide-up (`clipPath: 'inset(0 0 100% 0)'` -> `'inset(0 0 0% 0)'`), animated numeric counters (`innerText` via `onUpdate`), and smooth accent bar wipes.
+  * Alive Hold: gentle floating oscillation (`y: '+=10'`, subtle SVG rotation/pulse) so the frame NEVER freezes dead!
+  * Clean Act Transition: crisp `0.28s` cross-slide / clip-wipe / scale dissolve between Acts synchronized to exact `BEATS` timestamps!
+- Live Synced Karaoke Subtitles (`#subtitle-bar`, `position: absolute; left: 68px; right: 68px; bottom: 132px; text-align: center; z-index: 40;`):
+  * Show 3–5 words per chunk from `ALL_WORDS` at `font-size: 44px; font-weight: 800; line-height: 1.28; color: var(--ink);` with the active spoken word highlighted in `var(--accent)` (plus subtle pill/underline contrast).
+- Top Progress Rail (`#top-rail`, `position: absolute; top: 56px; left: 72px; right: 72px; height: 4px;`) showing live global progress across `TOTAL_SEC`.
+
+ZERO AI SLOP RULES:
+- NO emoji in UI, NO 0-offset neon glow `box-shadow`, NO eyebrow pill badges above headings, NO glassmorphism blur cards, NO `Inter` / `Plus Jakarta Sans` / `Space Grotesk`. Use `Bricolage Grotesque`, `Newsreader`, `DM Sans`, `JetBrains Mono` (system fallbacks included).
+- Contrast >= 4.5:1 WCAG AA strictly enforced between `--bg` and `--ink`.
+
+DETERMINISTIC SEEK CONTRACT (MANDATORY):
+- Build one `const masterTl = gsap.timeline({ paused: true });` covering `0..TOTAL_SEC`.
+- Expose `window.__timelines = { main: masterTl };`
+- Define `window.render = function(t) { const time = Math.max(0, Math.min(TOTAL_SEC, Number(t) || 0)); masterTl.time(time, false); updateSubtitles(time); updateTopRail(time); };`
+- Call `window.render(0.5);` once at the end of `<script>`.
+- NEVER use `requestAnimationFrame`, `setInterval`, `setTimeout`, `fetch`, `XMLHttpRequest`, or `localStorage`."#;
+
 const HYPERFRAME_SKILL_IDS: &[&str] = &[
     "hyperframes-engine",
     "threejs-skills-r187",
@@ -355,10 +399,13 @@ pub async fn ai_generate_hyperframe_video(
 
     let resolved = byok::resolve_active_provider(&app)?;
     let is_interactive_editorial = req.visual_style.as_deref() == Some("interactive_editorial");
+    let is_hyperframes_2d = req.visual_style.as_deref() == Some("hyperframes_2d");
     let _ = app.emit(
         "generation-progress",
         if is_interactive_editorial {
             "Sedang merancang kartu UI interaktif & animasi maskot..."
+        } else if is_hyperframes_2d {
+            "Sedang merancang animasi 2D HTML/SVG + GSAP anti-tabrakan..."
         } else {
             "Sedang merancang animasi 3D & tata letak video..."
         },
@@ -396,7 +443,23 @@ pub async fn ai_generate_hyperframe_video(
     }
 
     let total_ms = synced_beats.last().map(|b| b.end_ms).unwrap_or(30_000).max(4000);
-    let skill_ids: Vec<String> = HYPERFRAME_SKILL_IDS.iter().map(|s| s.to_string()).collect();
+    let skill_ids: Vec<String> = if is_hyperframes_2d {
+        [
+            "motion-craft-physics",
+            "shortform-beat-choreography",
+            "kinetic-typography",
+            "procedural-illustration-svg",
+            "gsap-timeline-choreography",
+            "design-dna-tokens",
+            "motion-design-svg",
+            "genjutsu-impeccable-unslop",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    } else {
+        HYPERFRAME_SKILL_IDS.iter().map(|s| s.to_string()).collect()
+    };
     let skills_rules = motion_skills::build_active_skills_prompt(&app, &skill_ids);
 
     // Summarize beats cleanly into 4-5 Acts for tight cinematic pacing
@@ -467,6 +530,26 @@ pub async fn ai_generate_hyperframe_video(
             }}\n\n\
             {INTERACTIVE_EDITORIAL_SDK_REFERENCE}"
         )
+    } else if is_hyperframes_2d {
+        format!(
+            "Kamu adalah Principal 2D Motion Graphics Director di Synkcut v3.5 (HTML5 + CSS Flex/Grid + Inline SVG + GSAP 3).\n\
+            Tugasmu menulis SATU dokumen HTML5 1080x1920 utuh tanpa Three.js dan tanpa maskot Kodi, yang 100% mengikuti warna/mood Design Reference & Prompt User, dengan tata letak CSS Flex/Grid yang MUSTAHIL saling menabrak!\n\
+            ATURAN WAJIB:\n\
+            1. Patuhi 100% warna, kontras, dan gaya visual di Prompt Asli User & Design DNA Referensi (gelap jika gelap, terang jika terang). Jangan pernah memaksakan karakter maskot atau gaya yang tidak diminta.\n\
+            2. Gunakan struktur CSS Flex 3-band per Act (`.act-header` + `.act-stage` flex:1 + `.act-footer`) dengan `padding-bottom: 300px` sehingga TIDAK PERNAH menabrak subtitle karaoke di `bottom: 132px`.\n\
+            3. Setiap Act WAJIB memakai visual hero BERBEDA berbasis inline `<svg>` & CSS Grid (grafik animasi, diagram alur panah stroke-draw, kartu bento angka odometer, mockup UI/device nyata, perbandingan before/after, atau tipografi kinetik bertopeng). JANGAN pernah hanya menaruh teks polos!\n\
+            4. Animasi WAJIB hidup menggunakan GSAP 3 (`./vendor/gsap.min.js`) dengan spring/overshoot, stroke-dashoffset, clip-path wipe, counter angka berjalan, dan subtle breathing motion agar layar tidak diam membeku.\n\
+            5. WAJIB membaca `const TRANSCRIPT = /*TRANSCRIPT*/null || window.__SYNKCUT_TRANSCRIPT__;` serta mendefinisikan `window.render = function(t) {{ ... }}` deterministik + `window.__timelines = {{ main: masterTl }}`.\n\
+            6. ZERO AI SLOP: dilarang emoji di UI, dilarang neon glow 0-offset, dilarang eyebrow pill di atas judul, dilarang font Inter/Space Grotesk/Plus Jakarta Sans.\n\
+            7. Balas HANYA JSON valid persis seperti ini:\n\
+            {{\n\
+              \"worldTheme\": \"Nama gaya visual 2-4 kata (misal: Swiss Editorial Kinetic 2D)\",\n\
+              \"summary\": \"Ringkasan 1 kalimat Bahasa Indonesia tentang komposisi motion 2D ini\",\n\
+              \"html\": \"<!DOCTYPE html>...dokumen HTML lengkap...</html>\"\n\
+            }}\n\n\
+            {HYPERFRAMES_2D_SDK_REFERENCE}\n\n\
+            {skills_rules}"
+        )
     } else {
         format!(
             "Kamu adalah Creative Technologist & Award-Winning Motion Director di Synkcut v3.2 (HyperFrames + Three.js + GSAP 3 + SVG + Impeccable).\n\
@@ -510,13 +593,21 @@ pub async fn ai_generate_hyperframe_video(
         }
     };
 
+    let mode_tail = if is_interactive_editorial {
+        "Tulis dokumen HTML5 Editorial Interaktif 1080x1920 lengkap memakai `./vendor/editorial-kit.js` dengan 5 babak UI interaktif + Kodi dalam JSON `{\"worldTheme\":\"...\",\"summary\":\"...\",\"html\":\"...\"}`!"
+    } else if is_hyperframes_2d {
+        "Tulis dokumen HTML5 HyperFrames 2D 1080x1920 lengkap berbasis CSS Flex/Grid + Inline SVG + GSAP 3 (`./vendor/gsap.min.js`) tanpa Three.js dan tanpa teks bertumpuk dalam JSON `{\"worldTheme\":\"...\",\"summary\":\"...\",\"html\":\"...\"}`!"
+    } else {
+        "Tulis dokumen HTML5 HyperFrames 1080x1920 lengkap yang 100% bebas error, kaya detail 3D S3/Three.js + GSAP + SVG, dan 0% AI slop dalam JSON `{\"worldTheme\":\"...\",\"summary\":\"...\",\"html\":\"...\"}`!"
+    };
+
     let user_prompt = format!(
         "Proyek: \"{}\" (format: {}, total durasi audio: {:.2} detik)\n\
         {user_prompt_ctx}\
         {brand_ctx}\
         {design_ctx}\n\
         Struktur {act_count} Act yang HARUS disinkronkan dengan `TRANSCRIPT.beats`:\n{}\n\n\
-        Tulis dokumen HTML5 HyperFrames 1080x1920 lengkap yang 100% bebas error, kaya detail 3D S3/Three.js + GSAP + SVG, dan 0% AI slop dalam JSON `{{\"worldTheme\":\"...\",\"summary\":\"...\",\"html\":\"...\"}}`!",
+        {mode_tail}",
         req.project_title.trim(),
         req.format,
         (total_ms as f64) / 1000.0,
@@ -597,9 +688,9 @@ pub async fn ai_generate_hyperframe_video(
     );
 
     let sample_times = [
-        (total_sec_f64 * 0.14).max(0.8),
-        (total_sec_f64 * 0.50).max(2.0),
-        (total_sec_f64 * 0.85).max(3.0),
+        (total_sec_f64 * 0.18).max(0.9),
+        (total_sec_f64 * 0.52).max(2.2),
+        (total_sec_f64 * 0.84).max(3.2),
     ];
     if let Ok(keyframes) =
         crate::hyperframes_export::capture_hyperframe_keyframes_internal(critic_preview_html, &sample_times)
@@ -608,15 +699,28 @@ pub async fn ai_generate_hyperframe_video(
         if !keyframes.is_empty() {
             let critic_sys = if is_interactive_editorial {
                 format!(
-                    "Kamu adalah Interactive Motion Critic di Synkcut v3.2.\n\
+                    "Kamu adalah Interactive Motion Critic di Synkcut v3.5.\n\
                     Inspeksi 3 screenshot asli video Editorial Interaktif (Neo-Brutalist UI + Maskot Kodi) dan poles HTML-nya jika ada: (1) teks/kartu bertabrakan dengan caption atas (y:236..410) atau Kodi/folder bawah (y:1410..1880), (2) kartu UI terlalu kosong/statis, atau (3) kontras teks kurang jelas.\n\
                     PERTAHANKAN `./vendor/editorial-kit.js`, `/*TRANSCRIPT*/null`, dan `stage.mountEditorialRender(...)`.\n\
                     Balas HANYA JSON: {{\"needsPolish\": true|false, \"critique\": \"1 kalimat temuan\", \"html\": \"<!doctype html>...</html>\"}}\n\n\
                     {INTERACTIVE_EDITORIAL_SDK_REFERENCE}"
                 )
+            } else if is_hyperframes_2d {
+                format!(
+                    "Kamu adalah Principal 2D Motion Visual Critic di Synkcut v3.5.\n\
+                    Inspeksi 3 screenshot ASLI hasil render HTML5 + CSS Flex/Grid + SVG + GSAP 2D di awal, tengah, dan akhir video.\n\
+                    AUDIT KETAT 5 HAL WAJIB:\n\
+                    1. ZERO TABRAKAN & OVERFLOW: Cek apakah ada teks yang saling menimpa, terpotong di tepi kiri/kanan, keluar dari kartu, atau menabrak subtitle karaoke di `bottom: 132px`. Jika ada, perbaiki dengan CSS Flex/Grid spacing, `overflow-wrap: break-word`, dan `padding-bottom: 300px`.\n\
+                    2. KONTRAS & TIPOGRAFI MOBILE: Pastikan semua teks & subtitle memiliki kontras >= 4.5:1 (dilarang teks putih di background terang atau teks gelap di background gelap) dengan ukuran judul 56–72px dan subtitle 42–46px.\n\
+                    3. KEKAYAAN VISUAL SVG: Jika panggung tengah (`.act-stage`) terlihat kosong, terlalu sepi, atau hanya berisi teks polos tanpa ilustrasi SVG / diagram / grafik / mockup visual, WAJIB tambahkan elemen `<svg>` vektor dan animasi GSAP yang hidup!\n\
+                    4. AKURASI TEMA: Pastikan palet warna mengikuti Design Reference & Prompt User (bukan default pucat yang meleset).\n\
+                    5. PERTAHANKAN `/*TRANSCRIPT*/null`, `./vendor/gsap.min.js`, `window.render(t)`, dan `window.__timelines`.\n\
+                    Balas HANYA JSON: {{\"needsPolish\": true|false, \"critique\": \"1 kalimat temuan\", \"html\": \"<!DOCTYPE html>...HTML lengkap yang sudah dipoles (isi hanya jika needsPolish=true)...</html>\"}}\n\n\
+                    {HYPERFRAMES_2D_SDK_REFERENCE}"
+                )
             } else {
                 format!(
-                    "Kamu adalah Art Director & Impeccable Visual Critic di Synkcut v3.2.\n\
+                    "Kamu adalah Art Director & Impeccable Visual Critic di Synkcut v3.5.\n\
                     Tugasmu melihat 3 screenshot ASLI hasil render HTML HyperFrames (awal, tengah, akhir) dan memoles kode HTML-nya agar benar-benar sekelas studio editorial Apple / NYT / Vox!\n\
                     AUDIT KETAT 5 HAL WAJIB:\n\
                     1. KONTRAS SUBTITLE & TEKS: Jika subtitle berwarna putih/pudar di atas background terang (atau teks kurang terbaca), WAJIB ubah ke `color: var(--ink)` (`#11161D` pada tema terang, `#F1F5F9` pada tema gelap), `font-size: 40px; font-weight: 700`.\n\
@@ -644,10 +748,14 @@ pub async fn ai_generate_hyperframe_video(
             {
                 let needs = cval["needsPolish"].as_bool().unwrap_or(false);
                 if let Some(better_html) = cval["html"].as_str() {
+                    let has_runtime_hook = better_html.contains("window.render")
+                        || better_html.contains("mountEditorialRender");
+                    let has_transcript_hook = better_html.contains("/*TRANSCRIPT*/null")
+                        || better_html.contains("__SYNKCUT_TRANSCRIPT__");
                     if needs
                         && better_html.trim().len() >= 400
-                        && (better_html.contains("window.render")
-                            || better_html.contains("mountEditorialRender"))
+                        && has_runtime_hook
+                        && has_transcript_hook
                     {
                         let (re_polished, re_fixes) = lint_and_polish_hyperframe_html(better_html);
                         polished_html = re_polished;
@@ -690,6 +798,17 @@ pub async fn ai_generate_hyperframe_video(
                     "preset": beat.sfx,
                     "offsetMs": 0,
                     "volume": 0.55
+                })]
+            } else if req.auto_sfx && idx > 0 {
+                let fallback_sfx = if beat.role == "cta" {
+                    "pop_ui"
+                } else {
+                    "whoosh_fast"
+                };
+                vec![json!({
+                    "preset": fallback_sfx,
+                    "offsetMs": 0,
+                    "volume": 0.36
                 })]
             } else {
                 Vec::new()

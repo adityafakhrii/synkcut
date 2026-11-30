@@ -715,43 +715,82 @@ export default function WizardView({
             : bgmPreset;
 
         let rawProj: SynkcutProject;
-        if (effectiveMedium === "interactive_editorial" || effectiveMedium === "hyperframe") {
-          attempted3d = true;
+        if (
+          effectiveMedium === "interactive_editorial" ||
+          effectiveMedium === "hyperframe" ||
+          effectiveMedium === "2d_freeform"
+        ) {
           const isEditorial = effectiveMedium === "interactive_editorial";
+          const is2dHtml = effectiveMedium === "2d_freeform";
+          attempted3d = !is2dHtml;
           setAssembleStatus(
             visualMode === "hybrid" && footageClips.length > 0
               ? isEditorial
                 ? "Meracik video Hybrid: Klip Kamera B-Roll + Editorial Interaktif..."
-                : "Meracik video Hybrid: Klip Kamera B-Roll + Sinematik 3D..."
+                : is2dHtml
+                  ? "Meracik video Hybrid: Klip Kamera B-Roll + Motion 2D HTML/SVG..."
+                  : "Meracik video Hybrid: Klip Kamera B-Roll + Sinematik 3D..."
               : isEditorial
                 ? "Sedang merancang kartu UI interaktif & animasi maskot..."
-                : "Sedang merancang animasi 3D & tata letak video..."
+                : is2dHtml
+                  ? "Sedang merancang animasi 2D HTML/SVG + GSAP anti-tabrakan..."
+                  : "Sedang merancang animasi 3D & tata letak video..."
           );
           const bk = loadBrandKit();
-          rawProj = await aiGenerateHyperframeVideo({
-            projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "Video Baru",
-            format,
-            userPrompt: topic.trim() || null,
-            visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
-            visualMode,
-            footage: visualMode === "hybrid" ? footageClips : [],
-            beats: syncedBeats,
-            words: finalAudio?.words ?? [],
-            customDesign: effectiveCustomDesign,
-            styleReference,
-            audioPath: finalAudio?.audioPath ?? null,
-            audioSource: finalAudio?.audioPath ? (audioTab === "tts" ? "tts" : "recorded") : "demo",
-            trimSilence,
-            captionPreset,
-            accentColor: effectiveAccent,
-            bgmPreset: effectiveBgm,
-            autoDucking,
-            autoSfx,
-            brandHandle: bk.handle,
-            brandTitle: bk.badgeTitle,
-            brandSubtitle: bk.badgeSubtitle,
-            showBrandBadge: bk.showBadge,
-          });
+          try {
+            rawProj = await aiGenerateHyperframeVideo({
+              projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "Video Baru",
+              format,
+              userPrompt: topic.trim() || null,
+              visualStyle: isEditorial
+                ? "interactive_editorial"
+                : is2dHtml
+                  ? "hyperframes_2d"
+                  : "cinematic_3d",
+              visualMode,
+              footage: visualMode === "hybrid" ? footageClips : [],
+              beats: syncedBeats,
+              words: finalAudio?.words ?? [],
+              customDesign: effectiveCustomDesign,
+              styleReference,
+              audioPath: finalAudio?.audioPath ?? null,
+              audioSource: finalAudio?.audioPath ? (audioTab === "tts" ? "tts" : "recorded") : "demo",
+              trimSilence,
+              captionPreset,
+              accentColor: effectiveAccent,
+              bgmPreset: effectiveBgm,
+              autoDucking,
+              autoSfx,
+              brandHandle: bk.handle,
+              brandTitle: bk.badgeTitle,
+              brandSubtitle: bk.badgeSubtitle,
+              showBrandBadge: bk.showBadge,
+            });
+          } catch (hfErr) {
+            if (!is2dHtml) throw hfErr;
+            setAssembleStatus(
+              `Mengalihkan ke mesin 2D cadangan untuk ${syncedBeats.length} bagian video...`
+            );
+            rawProj = await aiGenerateBeatCodes({
+              projectTitle: projectTitle.trim() || topic.trim().slice(0, 32) || "Konten Baru",
+              format,
+              userPrompt: topic.trim() || null,
+              beats: syncedBeats,
+              words: finalAudio?.words ?? [],
+              customDesign: effectiveCustomDesign,
+              styleReference,
+              audioPath: finalAudio?.audioPath ?? null,
+              audioSource: finalAudio?.audioPath ? (audioTab === "tts" ? "tts" : "recorded") : "demo",
+              trimSilence,
+              captionPreset,
+              accentColor: effectiveAccent,
+              bgmPreset: effectiveBgm,
+              autoDucking,
+              autoSfx,
+              footage: visualMode === "motion" ? [] : footageClips,
+              visualMode,
+            });
+          }
         } else if (
           effectiveMedium === "3d_diorama" &&
           (visualMode === "motion" || footageClips.length === 0)

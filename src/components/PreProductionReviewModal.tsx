@@ -456,42 +456,82 @@ export default function PreProductionReviewModal({
       const targetMedium = overrideMedium ?? resolvedMedium;
 
       let rawProject: SynkcutProject;
-      if (targetMedium === "interactive_editorial" || targetMedium === "hyperframe") {
-        attempted3d = true;
+      if (
+        targetMedium === "interactive_editorial" ||
+        targetMedium === "hyperframe" ||
+        targetMedium === "2d_freeform"
+      ) {
         const isEditorial = targetMedium === "interactive_editorial";
+        const is2dHtml = targetMedium === "2d_freeform";
+        attempted3d = !is2dHtml;
         setProgressText(
           draft.visualMode === "hybrid" && draft.attachedClips.length > 0
             ? isEditorial
               ? "Meracik video Hybrid: Klip Kamera B-Roll + Editorial Interaktif..."
-              : "Meracik video Hybrid: Klip Kamera B-Roll + Sinematik 3D..."
+              : is2dHtml
+                ? "Meracik video Hybrid: Klip Kamera B-Roll + Motion 2D HTML/SVG..."
+                : "Meracik video Hybrid: Klip Kamera B-Roll + Sinematik 3D..."
             : isEditorial
               ? "Sedang merancang kartu UI interaktif & animasi maskot..."
-              : "Sedang merancang animasi 3D & tata letak video..."
+              : is2dHtml
+                ? "Sedang merancang animasi 2D HTML/SVG + GSAP anti-tabrakan..."
+                : "Sedang merancang animasi 3D & tata letak video..."
         );
-        rawProject = await aiGenerateHyperframeVideo({
-          projectTitle: projectTitle.trim() || "Video Baru",
-          format: draft.format,
-          userPrompt: draft.userPrompt ?? null,
-          visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
-          visualMode: draft.visualMode,
-          footage: draft.visualMode === "hybrid" ? draft.attachedClips : [],
-          beats: activeBeats,
-          words: activeAudio.words,
-          customDesign,
-          styleReference,
-          audioPath: activeAudio.audioPath || null,
-          audioSource: activeAudio.audioPath ? "tts" : "demo",
-          trimSilence: true,
-          captionPreset,
-          accentColor,
-          bgmPreset: targetBgm,
-          autoDucking: true,
-          autoSfx: true,
-          brandHandle: bk.handle,
-          brandTitle: bk.badgeTitle,
-          brandSubtitle: bk.badgeSubtitle,
-          showBrandBadge: bk.showBadge,
-        });
+        try {
+          rawProject = await aiGenerateHyperframeVideo({
+            projectTitle: projectTitle.trim() || "Video Baru",
+            format: draft.format,
+            userPrompt: draft.userPrompt ?? null,
+            visualStyle: isEditorial
+              ? "interactive_editorial"
+              : is2dHtml
+                ? "hyperframes_2d"
+                : "cinematic_3d",
+            visualMode: draft.visualMode,
+            footage: draft.visualMode === "hybrid" ? draft.attachedClips : [],
+            beats: activeBeats,
+            words: activeAudio.words,
+            customDesign,
+            styleReference,
+            audioPath: activeAudio.audioPath || null,
+            audioSource: activeAudio.audioPath ? "tts" : "demo",
+            trimSilence: true,
+            captionPreset,
+            accentColor,
+            bgmPreset: targetBgm,
+            autoDucking: true,
+            autoSfx: true,
+            brandHandle: bk.handle,
+            brandTitle: bk.badgeTitle,
+            brandSubtitle: bk.badgeSubtitle,
+            showBrandBadge: bk.showBadge,
+          });
+        } catch (hfErr) {
+          if (!is2dHtml) throw hfErr;
+          // Graceful fallback to local Canvas 2D generator if HyperFrames 2D fails
+          setProgressText(
+            `Mengalihkan ke mesin 2D cadangan untuk ${activeBeats.length} bagian video...`
+          );
+          rawProject = await aiGenerateBeatCodes({
+            projectTitle: projectTitle.trim() || "Video AI Motion",
+            format: draft.format,
+            userPrompt: draft.userPrompt ?? null,
+            beats: activeBeats,
+            words: activeAudio.words,
+            customDesign,
+            styleReference,
+            audioPath: activeAudio.audioPath || null,
+            audioSource: activeAudio.audioPath ? "tts" : "demo",
+            trimSilence: true,
+            captionPreset,
+            accentColor,
+            bgmPreset: targetBgm,
+            autoDucking: true,
+            autoSfx: true,
+            footage: draft.visualMode === "hybrid" ? draft.attachedClips : [],
+            visualMode: draft.visualMode,
+          });
+        }
       } else if (targetMedium === "3d_diorama" && draft.visualMode !== "hybrid") {
         attempted3d = true;
         setProgressText("Sedang membangun animasi 3D sesuai naskah...");

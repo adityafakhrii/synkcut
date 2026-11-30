@@ -177,6 +177,10 @@ pub struct HyperframeFootageSegment {
     pub brand_handle: Option<String>,
     #[serde(default)]
     pub accent_color: Option<String>,
+    #[serde(default)]
+    pub transition_preset: Option<String>,
+    #[serde(default)]
+    pub ticker_text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -733,6 +737,7 @@ fn write_segment_ass_subtitles(
     let eyebrow_size = (22.0 * scale).round() as u32;
     let head_size = (50.0 * scale).round() as u32;
     let handle_size = (18.0 * scale).round() as u32;
+    let ticker_size = (17.0 * scale).round() as u32;
     let margin_v = (260.0 * scale).round() as u32;
     let accent_ass = seg
         .accent_color
@@ -759,6 +764,9 @@ fn write_segment_ass_subtitles(
         ),
         format!(
             "Style: HudHandle,Consolas,{handle_size},&H80F1F5F9,{accent_ass},&H00000000,&H00000000,-1,0,0,0,100,100,1.2,0,1,1,0,9,0,0,0,1"
+        ),
+        format!(
+            "Style: HudTicker,Consolas,{ticker_size},&H20F1F5F9,{accent_ass},&H380B0E14,&H380B0E14,-1,0,0,0,100,100,1.2,0,3,10,0,4,0,0,0,1"
         ),
         "".to_string(),
         "[Events]".to_string(),
@@ -820,6 +828,26 @@ fn write_segment_ass_subtitles(
             added += 1;
         }
     }
+    if let Some(ref tk) = seg.ticker_text {
+        let tk_clean = escape_ass_text(tk);
+        if !tk_clean.is_empty() {
+            let repeated = format!(" {tk_clean}   •   {tk_clean}   •   {tk_clean} ");
+            let ty = (out_h as i32) - (60.0 * scale).round() as i32;
+            let start_x = (72.0 * scale).round() as i32;
+            let end_x = start_x - ((seg_dur * 92.0 * scale).round() as i32).max(120);
+            lines.push(format!(
+                "Dialogue: 1,{},{},HudTicker,,0,0,0,,{{\\move({},{},{},{})\\fad(160,120)}}{}",
+                format_ass_time(0.0),
+                format_ass_time(seg_dur),
+                start_x,
+                ty,
+                end_x,
+                ty,
+                repeated
+            ));
+            added += 1;
+        }
+    }
     if !seg.words.is_empty() {
         for chunk in seg.words.chunks(4) {
             let Some(first) = chunk.first() else { continue };
@@ -862,6 +890,104 @@ fn write_segment_ass_subtitles(
     std::fs::write(ass_path, lines.join("\n")).is_ok()
 }
 
+fn map_transition_to_xfade(preset: Option<&str>, idx: usize) -> &'static str {
+    match preset.unwrap_or("") {
+        "whip_pan" => "slideleft",
+        "pop_zoom" => "circleopen",
+        "glitch" => "wipeleft",
+        "fade" => "dissolve",
+        "zoom_punch" => "smoothleft",
+        "hard_cut" => "fade",
+        _ => match idx % 3 {
+            0 => "smoothleft",
+            1 => "wipeleft",
+            _ => "dissolve",
+        },
+    }
+}
+
+pub(crate) async fn stitch_segments_with_xfade(
+    ffmpeg_bin: &Path,
+    seg_paths: &[PathBuf],
+    seg_nominal_durs: &[f64],
+    seg_xfade_durs: &[f64],
+    seg_xfade_names: &[&'static str],
+    out_path: &Path,
+    safe_fps: u32,
+    codec_name: &str,
+    bitrate: &str,
+) -> Result<(), String> {
+    if seg_paths.len() < 2 {
+        return Err("xfade membutuhkan minimal 2 segmen.".to_string());
+    }
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.arg("-y");
+    for p in seg_paths {
+        cmd.args(["-i", p.to_string_lossy().as_ref()]);
+    }
+
+    let mut filter_parts: Vec<String> = Vec::new();
+    for i in 0..seg_paths.len() {
+        filter_parts.push(format!(
+            "[{i}:v]settb=AVTB,fps={safe_fps},format=yuv420p[v{i}]"
+        ));
+    }
+
+    let mut prev_label = "v0".to_string();
+    let mut cum_offset = 0.0_f64;
+    for i in 0..(seg_paths.len() - 1) {
+        cum_offset += seg_nominal_durs[i];
+        let fd = seg_xfade_durs[i].clamp(0.06, 0.45);
+        let tr = seg_xfade_names[i];
+        let next_label = if i + 1 == seg_paths.len() - 1 {
+            "vout".to_string()
+        } else {
+            format!("xf{i}")
+        };
+        filter_parts.push(format!(
+            "[{prev_label}][v{}]xfade=transition={tr}:duration={fd:.3}:offset={cum_offset:.3}[{next_label}]",
+            i + 1
+        ));
+        prev_label = next_label;
+    }
+
+    let filter_complex = filter_parts.join(";");
+    cmd.args([
+        "-filter_complex",
+        &filter_complex,
+        "-map",
+        "[vout]",
+        "-an",
+        "-c:v",
+        codec_name,
+        "-b:v",
+        bitrate,
+        "-r",
+        &safe_fps.to_string(),
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        out_path.to_string_lossy().as_ref(),
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| format!("Gagal menjalankan FFmpeg xfade: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("FFmpeg xfade gagal: {stderr}"));
+    }
+    Ok(())
+}
+
 pub(crate) async fn render_footage_segment_ffmpeg(
     ffmpeg_bin: &Path,
     seg: &HyperframeFootageSegment,
@@ -872,8 +998,9 @@ pub(crate) async fn render_footage_segment_ffmpeg(
     fps: u32,
     codec_name: &str,
     bitrate: &str,
+    extra_tail_sec: f64,
 ) -> Result<(), String> {
-    let seg_dur = (seg.end_sec - seg.start_sec).max(0.2);
+    let seg_dur = (seg.end_sec - seg.start_sec).max(0.2) + extra_tail_sec.max(0.0);
     let trim_s = seg.trim_start_sec.max(0.0);
     let has_ass = write_segment_ass_subtitles(ass_path, seg, out_w, out_h);
     let ass_filter_suffix = if has_ass {
@@ -1211,6 +1338,37 @@ pub async fn export_hyperframe_mp4(
             parts.push(TimelinePart::Motion(cursor, safe_dur));
         }
 
+        let part_nominal_durs: Vec<f64> = parts
+            .iter()
+            .map(|p| match p {
+                TimelinePart::Motion(st, en) => (*en - *st).max(0.1),
+                TimelinePart::Footage(f) => (f.end_sec - f.start_sec).max(0.1),
+            })
+            .collect();
+        let use_xfade = parts.len() >= 2 && part_nominal_durs.iter().all(|d| *d >= 0.70);
+        let xfade_dur = 0.24_f64;
+        let seg_xfade_durs: Vec<f64> = if use_xfade {
+            vec![xfade_dur; parts.len() - 1]
+        } else {
+            Vec::new()
+        };
+        let seg_xfade_names: Vec<&'static str> = if use_xfade {
+            (0..(parts.len() - 1))
+                .map(|i| {
+                    let preset = match &parts[i + 1] {
+                        TimelinePart::Footage(f) => f.transition_preset.as_deref(),
+                        TimelinePart::Motion(_, _) => match &parts[i] {
+                            TimelinePart::Footage(f) => f.transition_preset.as_deref(),
+                            _ => None,
+                        },
+                    };
+                    map_transition_to_xfade(preset, i)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         let needs_cdp = parts.iter().any(|p| matches!(p, TimelinePart::Motion(_, _)));
         let mut maybe_sess = if needs_cdp {
             Some(CdpSession::launch(req.html, 1080, 1920, capture_scale).await?)
@@ -1221,9 +1379,15 @@ pub async fn export_hyperframe_mp4(
         let mut seg_paths: Vec<PathBuf> = Vec::with_capacity(parts.len());
         let mut frame_cursor = 0u32;
         let mut hybrid_err: Option<String> = None;
+        let total_parts = parts.len();
 
         for (pidx, part) in parts.into_iter().enumerate() {
             let seg_mp4 = work_dir.join(format!("seg_{pidx:03}.mp4"));
+            let extra_tail = if use_xfade && pidx + 1 < total_parts {
+                xfade_dur
+            } else {
+                0.0
+            };
             match part {
                 TimelinePart::Motion(st, en) => {
                     if let Some(ref mut sess) = maybe_sess {
@@ -1232,7 +1396,7 @@ pub async fn export_hyperframe_mp4(
                             &ffmpeg_bin,
                             &seg_mp4,
                             st,
-                            en,
+                            (en + extra_tail).min(safe_dur),
                             safe_fps,
                             out_w,
                             out_h,
@@ -1272,6 +1436,7 @@ pub async fn export_hyperframe_mp4(
                         safe_fps,
                         codec_name,
                         bitrate,
+                        extra_tail,
                     )
                     .await
                     {
@@ -1295,46 +1460,76 @@ pub async fn export_hyperframe_mp4(
             return Err(err);
         }
 
-        // Lossless concat stitch of all normalized segments
-        let concat_list = work_dir.join("concat.txt");
-        let list_body: String = seg_paths
-            .iter()
-            .map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''")))
-            .collect();
-        tokio::fs::write(&concat_list, list_body)
+        let mut stitched_with_xfade = false;
+        if use_xfade && seg_paths.len() >= 2 {
+            let _ = app.emit(
+                "export-progress",
+                ExportProgressEvent {
+                    stage: "encoding".to_string(),
+                    percent: 88.0,
+                    message: "Menyatukan transisi xfade antar adegan...".to_string(),
+                },
+            );
+            if stitch_segments_with_xfade(
+                &ffmpeg_bin,
+                &seg_paths,
+                &part_nominal_durs,
+                &seg_xfade_durs,
+                &seg_xfade_names,
+                &silent_video_path,
+                safe_fps,
+                codec_name,
+                bitrate,
+            )
             .await
-            .map_err(|e| format!("Gagal menulis daftar segmen concat: {e}"))?;
+            .is_ok()
+            {
+                stitched_with_xfade = true;
+            }
+        }
 
-        let mut concat_cmd = Command::new(&ffmpeg_bin);
-        concat_cmd
-            .args([
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                concat_list.to_string_lossy().as_ref(),
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                silent_video_path.to_string_lossy().as_ref(),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        #[cfg(target_os = "windows")]
-        concat_cmd.creation_flags(0x0800_0000);
+        if !stitched_with_xfade {
+            // Fallback lossless concat stitch of all normalized segments
+            let concat_list = work_dir.join("concat.txt");
+            let list_body: String = seg_paths
+                .iter()
+                .map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''")))
+                .collect();
+            tokio::fs::write(&concat_list, list_body)
+                .await
+                .map_err(|e| format!("Gagal menulis daftar segmen concat: {e}"))?;
 
-        let concat_out = concat_cmd
-            .output()
-            .await
-            .map_err(|e| format!("Gagal menggabungkan segmen Hybrid: {e}"))?;
-        if !concat_out.status.success() {
-            let stderr = String::from_utf8_lossy(&concat_out.stderr);
-            let _ = tokio::fs::remove_dir_all(&work_dir).await;
-            return Err(format!("Penggabungan segmen Hybrid gagal: {stderr}"));
+            let mut concat_cmd = Command::new(&ffmpeg_bin);
+            concat_cmd
+                .args([
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    concat_list.to_string_lossy().as_ref(),
+                    "-c",
+                    "copy",
+                    "-movflags",
+                    "+faststart",
+                    silent_video_path.to_string_lossy().as_ref(),
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            #[cfg(target_os = "windows")]
+            concat_cmd.creation_flags(0x0800_0000);
+
+            let concat_out = concat_cmd
+                .output()
+                .await
+                .map_err(|e| format!("Gagal menggabungkan segmen Hybrid: {e}"))?;
+            if !concat_out.status.success() {
+                let stderr = String::from_utf8_lossy(&concat_out.stderr);
+                let _ = tokio::fs::remove_dir_all(&work_dir).await;
+                return Err(format!("Penggabungan segmen Hybrid gagal: {stderr}"));
+            }
         }
     }
 
@@ -1484,6 +1679,8 @@ mod tests {
                 headline: Some("ADAPT + AI".to_string()),
                 brand_handle: Some("@ADITYAFAKHRII".to_string()),
                 accent_color: Some("#38E59D".to_string()),
+                transition_preset: Some("whip_pan".to_string()),
+                ticker_text: Some("@ADITYAFAKHRII // MX FEST • 01 // HIGHLIGHT".to_string()),
             };
             render_footage_segment_ffmpeg(
                 &ffmpeg,
@@ -1495,6 +1692,7 @@ mod tests {
                 30,
                 codec,
                 "4500k",
+                0.24,
             )
             .await
             .expect("render footage segment 1");
@@ -1513,6 +1711,8 @@ mod tests {
                 headline: Some("SPLIT SCREEN".to_string()),
                 brand_handle: None,
                 accent_color: None,
+                transition_preset: Some("pop_zoom".to_string()),
+                ticker_text: Some("@SYNKCUT // DEMO • SPLIT SCREEN".to_string()),
             };
             render_footage_segment_ffmpeg(
                 &ffmpeg,
@@ -1524,38 +1724,24 @@ mod tests {
                 30,
                 codec,
                 "4500k",
+                0.0,
             )
             .await
             .expect("render split-screen footage segment 2");
 
-            let concat_txt = tmp.join("concat.txt");
-            std::fs::write(
-                &concat_txt,
-                format!(
-                    "file '{}'\nfile '{}'\n",
-                    seg1.to_string_lossy().replace('\'', "'\\''"),
-                    seg2.to_string_lossy().replace('\'', "'\\''")
-                ),
+            stitch_segments_with_xfade(
+                &ffmpeg,
+                &[seg1.clone(), seg2.clone()],
+                &[1.5, 1.3],
+                &[0.24],
+                &["smoothleft"],
+                &stitched,
+                30,
+                codec,
+                "4500k",
             )
-            .unwrap();
-
-            let cat = Command::new(&ffmpeg)
-                .args([
-                    "-y",
-                    "-f",
-                    "concat",
-                    "-safe",
-                    "0",
-                    "-i",
-                    concat_txt.to_string_lossy().as_ref(),
-                    "-c",
-                    "copy",
-                    stitched.to_string_lossy().as_ref(),
-                ])
-                .output()
-                .await
-                .expect("concat hybrid");
-            assert!(cat.status.success());
+            .await
+            .expect("xfade stitch hybrid segments");
 
             // Verify 0 decode errors on final stitched hybrid MP4
             let verify = Command::new(&ffmpeg)

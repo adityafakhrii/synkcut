@@ -230,6 +230,8 @@ export async function exportProjectToMp4(
           rawWords.slice(0, 3).join(" ") ||
           roleTag
         ).toUpperCase();
+        const handleUpper = (bk.handle || "@synkcut").toUpperCase();
+        const projectShort = (project.meta?.name || "STUDIO").trim().slice(0, 18).toUpperCase();
         return {
           startSec,
           endSec,
@@ -241,8 +243,10 @@ export async function exportProjectToMp4(
           words: segWords,
           eyebrow,
           headline,
-          brandHandle: (bk.handle || "@synkcut").toUpperCase(),
+          brandHandle: handleUpper,
           accentColor: projectAccent,
+          transitionPreset: s.transitionIn?.preset ?? "pop_zoom",
+          tickerText: `${handleUpper} // ${projectShort} • ${eyebrow} • ${headline}`,
         };
       });
 

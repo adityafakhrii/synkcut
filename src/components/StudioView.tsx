@@ -2146,37 +2146,72 @@ export default function StudioView({
       const bk = loadBrandKit();
 
       let rawNext: SynkcutProject;
-      if (targetMedium === "interactive_editorial" || targetMedium === "hyperframe") {
+      if (
+        targetMedium === "interactive_editorial" ||
+        targetMedium === "hyperframe" ||
+        targetMedium === "2d_freeform"
+      ) {
         const isEditorial = targetMedium === "interactive_editorial";
+        const is2dHtml = targetMedium === "2d_freeform";
         setRegenStatusText(
           isEditorial
             ? "Merancang ulang Editorial Interaktif (kartu UI + maskot)..."
-            : "Merancang ulang Sinematik 3D & tata letak..."
+            : is2dHtml
+              ? "Merancang ulang Motion 2D HTML/SVG + GSAP anti-tabrakan..."
+              : "Merancang ulang Sinematik 3D & tata letak..."
         );
-        rawNext = await aiGenerateHyperframeVideo({
-          projectTitle: before.meta.name || "Video Baru",
-          format: before.meta.format,
-          userPrompt: combinedPrompt,
-          visualStyle: isEditorial ? "interactive_editorial" : "cinematic_3d",
-          visualMode,
-          footage: existingFootage,
-          beats: planned.beats,
-          words,
-          customDesign: effectiveDesign,
-          styleReference: before.styleReference ?? null,
-          audioPath: audioPath ?? before.voiceover.audioPath ?? null,
-          audioSource: before.voiceover.source,
-          trimSilence: before.voiceover.trimSilence,
-          captionPreset: before.globalStyle.captionPreset,
-          accentColor: before.globalStyle.accentColor,
-          bgmPreset: before.globalStyle.bgm.preset,
-          autoDucking: before.globalStyle.bgm.autoDucking,
-          autoSfx: true,
-          brandHandle: bk.handle,
-          brandTitle: bk.badgeTitle,
-          brandSubtitle: bk.badgeSubtitle,
-          showBrandBadge: bk.showBadge,
-        });
+        try {
+          rawNext = await aiGenerateHyperframeVideo({
+            projectTitle: before.meta.name || "Video Baru",
+            format: before.meta.format,
+            userPrompt: combinedPrompt,
+            visualStyle: isEditorial
+              ? "interactive_editorial"
+              : is2dHtml
+                ? "hyperframes_2d"
+                : "cinematic_3d",
+            visualMode,
+            footage: existingFootage,
+            beats: planned.beats,
+            words,
+            customDesign: effectiveDesign,
+            styleReference: before.styleReference ?? null,
+            audioPath: audioPath ?? before.voiceover.audioPath ?? null,
+            audioSource: before.voiceover.source,
+            trimSilence: before.voiceover.trimSilence,
+            captionPreset: before.globalStyle.captionPreset,
+            accentColor: before.globalStyle.accentColor,
+            bgmPreset: before.globalStyle.bgm.preset,
+            autoDucking: before.globalStyle.bgm.autoDucking,
+            autoSfx: true,
+            brandHandle: bk.handle,
+            brandTitle: bk.badgeTitle,
+            brandSubtitle: bk.badgeSubtitle,
+            showBrandBadge: bk.showBadge,
+          });
+        } catch (hfErr) {
+          if (!is2dHtml) throw hfErr;
+          setRegenStatusText(`Mengalihkan ke mesin 2D cadangan untuk ${planned.beats.length} adegan...`);
+          rawNext = await aiGenerateBeatCodes({
+            projectTitle: before.meta.name || "Video Baru",
+            format: before.meta.format,
+            userPrompt: combinedPrompt,
+            beats: planned.beats,
+            words,
+            customDesign: effectiveDesign,
+            styleReference: before.styleReference ?? null,
+            audioPath: audioPath ?? before.voiceover.audioPath ?? null,
+            audioSource: before.voiceover.source,
+            trimSilence: before.voiceover.trimSilence,
+            captionPreset: before.globalStyle.captionPreset,
+            accentColor: before.globalStyle.accentColor,
+            bgmPreset: before.globalStyle.bgm.preset,
+            autoDucking: before.globalStyle.bgm.autoDucking,
+            autoSfx: true,
+            footage: existingFootage,
+            visualMode,
+          });
+        }
       } else if (targetMedium === "3d_diorama" && visualMode === "motion") {
         setRegenStatusText("Membangun ulang animasi 3D...");
         rawNext = await aiGenerate3dDiorama({

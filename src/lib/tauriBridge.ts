@@ -1363,7 +1363,7 @@ export async function aiGenerateHyperframeVideo(req: {
   projectTitle: string;
   format: string;
   userPrompt?: string | null;
-  visualStyle?: "cinematic_3d" | "interactive_editorial";
+  visualStyle?: "cinematic_3d" | "interactive_editorial" | "hyperframes_2d";
   visualMode?: "motion" | "hybrid" | "footage";
   footage?: FootageInputItem[];
   beats: StoryboardBeat[];
@@ -1455,6 +1455,8 @@ export interface HyperframeFootageSegment {
   headline?: string;
   brandHandle?: string;
   accentColor?: string;
+  transitionPreset?: string | null;
+  tickerText?: string | null;
 }
 
 export async function exportHyperframeMp4(params: {
