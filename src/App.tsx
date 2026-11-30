@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   FolderKanban,
   KeyRound,
-  LayoutTemplate,
   Moon,
   Plus,
   Settings,
@@ -16,9 +15,8 @@ import {
   type ProjectSummary,
   type SynkcutProject,
 } from "./types/scene";
-import { BUILTIN_SAMPLES, createBlankProjectForFormat, type SampleTemplate } from "./engine/sampleTemplates";
 import { createBreakdown3DPreset, createDefaultAiMotion } from "./engine/aiMotionPresets";
-import { rebuildWordsFromScenes } from "./engine/sampleProject";
+import { createBlankProjectForFormat, rebuildWordsFromScenes } from "./engine/sampleProject";
 import { normalizeProject } from "./engine/sceneOps";
 import { buildPlayableHyperframeHtml, isHyperframeProject } from "./engine/hyperframeRuntime";
 import {
@@ -38,7 +36,7 @@ import ProjectsHomeView from "./components/ProjectsHomeView";
 import StudioView from "./components/StudioView";
 import WizardView from "./components/WizardView";
 
-type AppView = "loading" | "onboarding" | "projects" | "samples" | "settings" | "wizard" | "studio";
+type AppView = "loading" | "onboarding" | "projects" | "settings" | "wizard" | "studio";
 
 const THEME_STORAGE_KEY = "synkcut_theme_v1";
 const FORMAT_ORDER: ContentFormat[] = ["ad_promo", "education", "storytelling", "review"];
@@ -336,11 +334,6 @@ export default function App() {
         setView("wizard");
         return;
       }
-      if (hash === "samples" || hash === "samples-light") {
-        setTheme(hash === "samples-light" ? "light" : "dark");
-        setView("samples");
-        return;
-      }
       if (hash === "studio" || hash === "studio-light") {
         setTheme(hash === "studio-light" ? "light" : "dark");
         setStudioInitOpts({});
@@ -437,18 +430,6 @@ export default function App() {
     await refreshProjects();
     setStudioInitOpts(generationDurationMs ? { generationDurationMs } : {});
     setActiveProject(safeProject);
-    setView("studio");
-  }
-
-  async function handleUseSample(sample: SampleTemplate) {
-    const fresh = normalizeProject(sample.buildProject());
-    const poster = captureProjectPosterDataUrl(fresh, 1000);
-    if (poster) {
-      fresh.meta = { ...fresh.meta, posterDataUrl: poster };
-    }
-    await saveProject(fresh);
-    await refreshProjects();
-    setActiveProject(fresh);
     setView("studio");
   }
 
@@ -640,24 +621,6 @@ export default function App() {
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setView("samples")}
-            className="ui-row flex w-full items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium cursor-pointer"
-            style={{
-              backgroundColor: view === "samples" ? "var(--bg-elevated)" : "transparent",
-              color: view === "samples" ? "var(--text-primary)" : "var(--text-secondary)",
-            }}
-          >
-            <span className="flex items-center gap-2.5">
-              <LayoutTemplate className="h-4 w-4" />
-              Sample Bawaan
-            </span>
-            <span className="font-mono-num text-[11px]" style={{ color: "var(--text-muted)" }}>
-              {BUILTIN_SAMPLES.length}
-            </span>
-          </button>
-
           {hasActiveWizardDraft && (
             <button
               type="button"
@@ -762,16 +725,13 @@ export default function App() {
           </div>
         )}
 
-        {(view === "projects" || view === "samples") && (
+        {view === "projects" && (
           <ProjectsHomeView
-            section={view}
             projects={projects}
             byokStatus={byokStatus}
             isLoading={isLoadingProjects}
-            onNavigateSamples={() => setView("samples")}
             onOpenNewModal={() => setShowNewPicker(true)}
             onInstantProjectCreated={handleWizardProjectCreated}
-            onUseSample={handleUseSample}
             onOpenProject={handleOpenProject}
             onDuplicateProject={handleDuplicateProject}
             onRenameProject={handleRenameProject}

@@ -1,4 +1,4 @@
-import type { SynkcutProject, WordTimestamp } from "../types/scene";
+import type { ContentFormat, SynkcutProject, WordTimestamp } from "../types/scene";
 
 function buildWordTimestamps(
   segments: Array<{ text: string; startMs: number; endMs: number }>
@@ -132,4 +132,71 @@ export function getProjectDurationMs(project: SynkcutProject): number {
   const scenes = project?.scenes ?? [];
   if (scenes.length === 0) return 0;
   return Math.max(0, ...scenes.map((s) => (Number.isFinite(s?.endMs) ? s.endMs : 0)));
+}
+
+export function createBlankProjectForFormat(format: ContentFormat): SynkcutProject {
+  const labelMap: Record<ContentFormat, string> = {
+    ad_promo: "Iklan Baru",
+    education: "Edukasi Baru",
+    storytelling: "Cerita Baru",
+    review: "Review Baru",
+  };
+  const now = new Date().toISOString();
+  const base = createSampleProject();
+  const project: SynkcutProject = {
+    ...base,
+    meta: {
+      ...base.meta,
+      id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      name: labelMap[format],
+      format,
+      createdAt: now,
+      updatedAt: now,
+    },
+    scenes: [
+      {
+        id: "scene_1",
+        role: "hook",
+        startMs: 0,
+        endMs: 3000,
+        text: "Tulis kalimat pembuka yang langsung menarik perhatian penonton.",
+        media: { path: null, secondaryPath: null, trimStartMs: 0, fit: "cover" },
+        motion: { preset: "zoom_punch", intensity: 0.72 },
+        transitionIn: { preset: "hard_cut", durationMs: 0 },
+        sfx: [{ preset: "impact_boom", offsetMs: 0, volume: 0.65 }],
+        overlays: [],
+      },
+      {
+        id: "scene_2",
+        role: "body",
+        startMs: 3000,
+        endMs: 6500,
+        text: "Jelaskan poin utama atau tampilkan footage produk di adegan ini.",
+        media: { path: null, secondaryPath: null, trimStartMs: 3000, fit: "cover" },
+        motion: { preset: "smooth_ken_burns", intensity: 0.65 },
+        transitionIn: { preset: "whip_pan", durationMs: 240 },
+        sfx: [{ preset: "whoosh_fast", offsetMs: 0, volume: 0.55 }],
+        overlays: [],
+      },
+      {
+        id: "scene_3",
+        role: "cta",
+        startMs: 6500,
+        endMs: 9000,
+        text: "Tutup dengan ajakan bertindak yang jelas untuk penonton.",
+        media: { path: null, secondaryPath: null, trimStartMs: 6500, fit: "cover" },
+        motion: { preset: "zoom_punch", intensity: 0.7 },
+        transitionIn: { preset: "pop_zoom", durationMs: 220 },
+        sfx: [{ preset: "pop_ui", offsetMs: 0, volume: 0.6 }],
+        overlays: [],
+      },
+    ],
+  };
+  project.voiceover = {
+    source: "demo",
+    audioPath: null,
+    trimSilence: true,
+    words: rebuildWordsFromScenes(project),
+  };
+  return project;
 }

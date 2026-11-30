@@ -32,7 +32,6 @@ import {
   type StoryboardBeat,
   type SynkcutProject,
 } from "../types/scene";
-import { BUILTIN_SAMPLES, type SampleTemplate } from "../engine/sampleTemplates";
 import {
   aiGenerateScript,
   aiPlanStoryboard,
@@ -51,17 +50,14 @@ import PreProductionReviewModal, { type PreProductionDraft } from "./PreProducti
 import ProjectPosterCanvas from "./ProjectPosterCanvas";
 
 interface ProjectsHomeViewProps {
-  section: "projects" | "samples";
   projects: ProjectSummary[];
   byokStatus: ByokStatus;
   isLoading: boolean;
-  onNavigateSamples: () => void;
   onOpenNewModal: () => void;
   onInstantProjectCreated: (
     project: SynkcutProject,
     generationDurationMs?: number
   ) => Promise<void>;
-  onUseSample: (sample: SampleTemplate) => void;
   onOpenProject: (projectId: string) => void;
   onDuplicateProject: (projectId: string) => void;
   onRenameProject: (projectId: string, newName: string) => Promise<void>;
@@ -131,14 +127,11 @@ const QUICK_PROMPT_IDEAS = [
 ];
 
 export default function ProjectsHomeView({
-  section,
   projects,
   byokStatus,
   isLoading,
-  onNavigateSamples,
   onOpenNewModal,
   onInstantProjectCreated,
-  onUseSample,
   onOpenProject,
   onDuplicateProject,
   onRenameProject,
@@ -438,14 +431,6 @@ export default function ProjectsHomeView({
     }
   }
 
-  const samplePreviewProjects = useMemo(
-    () =>
-      Object.fromEntries(
-        BUILTIN_SAMPLES.map((sample) => [sample.id, sample.buildProject(sample.title)])
-      ),
-    []
-  );
-
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return projects.filter((p) => {
@@ -456,11 +441,6 @@ export default function ProjectsHomeView({
       return true;
     });
   }, [projects, searchQuery, formatFilter]);
-
-  const filteredSamples = useMemo(() => {
-    if (formatFilter === "all") return BUILTIN_SAMPLES;
-    return BUILTIN_SAMPLES.filter((s) => s.format === formatFilter);
-  }, [formatFilter]);
 
   function startRename(item: ProjectSummary) {
     setConfirmDeleteId(null);
@@ -474,138 +454,6 @@ export default function ProjectsHomeView({
       await onRenameProject(projectId, trimmed);
     }
     setRenamingId(null);
-  }
-
-  /* ---------------- DEDICATED SAMPLE GALLERY VIEW ---------------- */
-  if (section === "samples") {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div
-          className="flex h-14 shrink-0 items-center justify-between gap-4 border-b px-6"
-          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-base font-bold tracking-tight">Sample Bawaan</h1>
-            <span className="font-mono-num text-xs" style={{ color: "var(--text-muted)" }}>
-              {filteredSamples.length} template
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1 rounded-md p-0.5" style={{ backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border-subtle)" }}>
-            {FORMAT_FILTERS.map((f) => {
-              const active = formatFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFormatFilter(f.id)}
-                  className="rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: active ? "var(--bg-panel)" : "transparent",
-                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                  }}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
-          <p className="mb-5 text-xs" style={{ color: "var(--text-secondary)" }}>
-            Pilih sample untuk langsung membuat proyek baru lengkap dengan struktur Hook–Body–CTA, gaya caption, dan motion—tinggal ganti footage lokal & teksnya.
-          </p>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filteredSamples.map((sample) => {
-              const fmtInfo = CONTENT_FORMAT_LABELS[sample.format];
-              const previewProj = samplePreviewProjects[sample.id];
-              return (
-                <div
-                  key={sample.id}
-                  className="group flex flex-col overflow-hidden rounded-lg transition-colors"
-                  style={{
-                    backgroundColor: "var(--bg-panel)",
-                    border: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onUseSample(sample)}
-                    className="relative aspect-[9/16] w-full overflow-hidden bg-black text-left cursor-pointer"
-                  >
-                    <ProjectPosterCanvas
-                      project={previewProj}
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                    />
-                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                      <span
-                        className="rounded px-2 py-0.5 text-[11px] font-medium"
-                        style={{
-                          backgroundColor: "rgba(13, 15, 18, 0.82)",
-                          color: "#f1f3f7",
-                          border: "1px solid rgba(255,255,255,0.12)",
-                        }}
-                      >
-                        {fmtInfo.label}
-                      </span>
-                      {sample.isAiMotion && (
-                        <span
-                          className="rounded px-2 py-0.5 text-[11px] font-semibold"
-                          style={{
-                            backgroundColor: "rgba(9, 121, 84, 0.92)",
-                            color: "#ffffff",
-                          }}
-                        >
-                          AI Motion
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className="font-mono-num absolute right-2.5 bottom-2.5 rounded px-1.5 py-0.5 text-[11px] font-medium"
-                      style={{
-                        backgroundColor: "rgba(13, 15, 18, 0.82)",
-                        color: "#f1f3f7",
-                      }}
-                    >
-                      {sample.durationLabel.slice(0, 5)}
-                    </span>
-                  </button>
-
-                  <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
-                    <div>
-                      <h2 className="text-sm font-bold">{sample.title}</h2>
-                      <p
-                        className="mt-1 line-clamp-2 text-xs leading-relaxed"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {sample.summary}
-                      </p>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
-                        <span>{sample.captionLabel}</span>
-                        <span>·</span>
-                        <span>{sample.motionLabel}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onUseSample(sample)}
-                        className="ui-btn-secondary w-full rounded-md py-2 text-xs font-semibold cursor-pointer"
-                      >
-                        Pakai Sample Ini
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    );
   }
 
   /* ---------------- MY PROJECTS WORKSPACE ---------------- */
@@ -1553,70 +1401,6 @@ export default function ProjectsHomeView({
               </div>
             </div>
           )}
-        </section>
-
-        {/* Compact Visual Sample Shelf (1 clean row linking to full Sample tab) */}
-        <section className="border-t pt-6" style={{ borderColor: "var(--border-subtle)" }}>
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold">Mulai dari Sample Bawaan</h2>
-              <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
-                Klik salah satu poster untuk langsung remix dengan footage & skrip lo sendiri.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onNavigateSamples}
-              className="inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Semua Sample ({BUILTIN_SAMPLES.length})
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {BUILTIN_SAMPLES.slice(0, 4).map((sample) => {
-              const previewProj = samplePreviewProjects[sample.id];
-              return (
-                <button
-                  key={sample.id}
-                  type="button"
-                  onClick={() => onUseSample(sample)}
-                  className="group ui-row flex items-center gap-3.5 rounded-lg p-2.5 text-left cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-panel)",
-                    border: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <div
-                    className="h-24 w-[54px] shrink-0 overflow-hidden rounded bg-black"
-                    style={{ border: "1px solid var(--border-subtle)" }}
-                  >
-                    <ProjectPosterCanvas
-                      project={previewProj}
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold">{sample.title}</div>
-                    <div
-                      className="mt-1 text-[11px]"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {sample.captionLabel} · {sample.motionLabel}
-                    </div>
-                    <div
-                      className="mt-2 font-mono-num text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {sample.durationLabel.slice(0, 5)} · 9:16
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
         </section>
       </div>
 
