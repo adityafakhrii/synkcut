@@ -1451,6 +1451,10 @@ export interface HyperframeFootageSegment {
   motionPreset?: string;
   captionText?: string;
   words?: Array<{ word: string; startSec: number; endSec: number }>;
+  eyebrow?: string;
+  headline?: string;
+  brandHandle?: string;
+  accentColor?: string;
 }
 
 export async function exportHyperframeMp4(params: {

@@ -20,6 +20,7 @@ import {
   type SfxMixEvent,
 } from "../lib/tauriBridge";
 import { buildPlayableHyperframeHtml, isHyperframeProject } from "./hyperframeRuntime";
+import { loadBrandKit } from "../lib/brandKit";
 
 export class ExportCancelledError extends Error {
   constructor() {
@@ -196,9 +197,15 @@ export async function exportProjectToMp4(
   // v3.3 HyperFrames + True Hybrid Footage Export (CDP Motion + Native FFmpeg B-Roll Stitching)
   if (isHyperframeProject(project) && isTauriRuntime()) {
     const allWords = project.voiceover?.words ?? [];
+    const bk = loadBrandKit();
+    const projectAccent =
+      project.globalStyle?.customDesign?.palette.accentPrimary ||
+      project.globalStyle?.accentColor ||
+      "#38E59D";
     const footageSegments = project.scenes
-      .filter((s) => s.visualSource !== "motion" && Boolean(s.media?.path))
-      .map((s) => {
+      .map((s, idx) => ({ s, idx }))
+      .filter(({ s }) => s.visualSource !== "motion" && Boolean(s.media?.path))
+      .map(({ s, idx }) => {
         const startSec = Math.max(0, s.startMs / 1000);
         const endSec = Math.max(startSec + 0.2, s.endMs / 1000);
         const segWords = allWords
@@ -209,6 +216,20 @@ export async function exportProjectToMp4(
             endSec: w.endMs / 1000,
           }));
         const hasSplit = (s.overlays ?? []).some((o) => o?.type === "split_screen");
+        const roleTag =
+          s.role === "hook" ? "HIGHLIGHT" : s.role === "cta" ? "TAKEAWAY" : "KEY POINT";
+        const eyebrow = `${String(idx + 1).padStart(2, "0")} // ${roleTag}`;
+        const rawWords = String(s.text || "")
+          .replace(/[^\p{L}\p{N}\s%-]/gu, " ")
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+        const headline = (
+          s.aiMotion?.title?.trim() ||
+          rawWords.filter((w) => w.length > 2).slice(0, 3).join(" ") ||
+          rawWords.slice(0, 3).join(" ") ||
+          roleTag
+        ).toUpperCase();
         return {
           startSec,
           endSec,
@@ -218,6 +239,10 @@ export async function exportProjectToMp4(
           motionPreset: s.motion?.preset ?? "smooth_ken_burns",
           captionText: s.text || "",
           words: segWords,
+          eyebrow,
+          headline,
+          brandHandle: (bk.handle || "@synkcut").toUpperCase(),
+          accentColor: projectAccent,
         };
       });
 

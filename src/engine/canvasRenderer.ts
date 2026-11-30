@@ -11,6 +11,7 @@ import { isLightAiMotionTheme } from "./aiMotionPresets";
 import { renderAiMotionScene } from "./aiMotionRenderer";
 import { buildBeatRenderState, renderFreeformBeat } from "./freeformMotionRenderer";
 import { renderDiorama3DFrame } from "./diorama3dRenderer";
+import { loadBrandKit } from "../lib/brandKit";
 
 export interface RenderFrameOptions {
   videoElement?: HTMLVideoElement | null;
@@ -992,6 +993,219 @@ function drawSafeZoneOverlay(ctx: CanvasRenderingContext2D, width: number, heigh
   ctx.restore();
 }
 
+function extractFootageHeadline(scene: SceneItem): string {
+  const explicit = scene.aiMotion?.title?.trim();
+  if (explicit && explicit.length >= 2) {
+    return explicit.split(/\s+/).slice(0, 4).join(" ").toUpperCase();
+  }
+  const words = String(scene.text || "")
+    .replace(/[^\p{L}\p{N}\s%-]/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return scene.role.toUpperCase();
+  // Pick a crisp 2-3 word impact phrase
+  const stopWords = new Set(["yang", "dan", "di", "ke", "dari", "ini", "itu", "untuk", "dengan", "kita", "kami", "adalah", "atau"]);
+  const meaningful = words.filter((w) => w.length > 2 && !stopWords.has(w.toLowerCase()));
+  const picked = (meaningful.length >= 2 ? meaningful : words).slice(0, 3);
+  return picked.join(" ").toUpperCase();
+}
+
+/**
+ * Animated Editorial Motion HUD layered over raw camera footage scenes (inspired by MX Fest / modern Reels).
+ * Keeps the center speaker/subject 100% clear while adding animated top-left chapter typography,
+ * corner registration ticks, vertical brand handle rail, and subtitle scrim.
+ */
+function drawFootageMotionHud(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  project: SynkcutProject,
+  scene: SceneItem,
+  sceneIdx: number,
+  sceneLocalMs: number,
+  sceneProgress: number,
+  accentColor: string,
+  settledPreview: boolean,
+  customDesign?: CustomDesignDirection | null
+) {
+  const u = width / 1080;
+  const enter = settledPreview ? 1 : easeOutCubic(Math.min(1, sceneLocalMs / 440));
+  const lineEnter = settledPreview ? 1 : easeOutCubic(Math.min(1, Math.max(0, (sceneLocalMs - 110) / 420)));
+  const headingFont = resolveFont(customDesign?.typography.headingFont);
+  const monoFont = FONT_STACKS.mono;
+  const accentInk = customDesign?.palette.accentInk || "#090B0F";
+
+  ctx.save();
+
+  // 1. Subtle Top & Bottom Editorial Scrims (guarantees crisp title & subtitle contrast over raw footage)
+  const topGrad = ctx.createLinearGradient(0, 0, 0, height * 0.25);
+  topGrad.addColorStop(0, "rgba(7, 10, 14, 0.56)");
+  topGrad.addColorStop(1, "rgba(7, 10, 14, 0)");
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(0, 0, width, height * 0.25);
+
+  const botGrad = ctx.createLinearGradient(0, height * 0.72, 0, height);
+  botGrad.addColorStop(0, "rgba(7, 10, 14, 0)");
+  botGrad.addColorStop(1, "rgba(7, 10, 14, 0.68)");
+  ctx.fillStyle = botGrad;
+  ctx.fillRect(0, height * 0.72, width, height * 0.28);
+
+  // 2. Crisp 4-Corner Studio Registration Marks + Subtle Diagonal Accent Slash
+  const pad = 42 * u;
+  const tick = 24 * u;
+  ctx.save();
+  ctx.globalAlpha = 0.58 * enter;
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 2.5 * u;
+  const corners: Array<[number, number, number, number]> = [
+    [pad, pad, 1, 1],
+    [width - pad, pad, -1, 1],
+    [pad, height - pad, 1, -1],
+    [width - pad, height - pad, -1, -1],
+  ];
+  for (const [cx, cy, sx, sy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + sy * tick);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + sx * tick, cy);
+    ctx.stroke();
+  }
+  // Subtle animated diagonal accent slash top-right & bottom-left
+  const slashLen = 140 * u * lineEnter;
+  ctx.globalAlpha = 0.42 * lineEnter;
+  ctx.beginPath();
+  ctx.moveTo(width - pad + 18 * u, pad + 32 * u);
+  ctx.lineTo(width - pad + 18 * u - slashLen, pad + 32 * u + slashLen * 0.42);
+  ctx.moveTo(pad - 18 * u, height - pad - 150 * u);
+  ctx.lineTo(pad - 18 * u + slashLen * 0.85, height - pad - 150 * u - slashLen * 0.36);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. Subtle Vertical Side Rail Metadata (Brand Kit Handle Left + Project Label Right)
+  const bk = loadBrandKit();
+  const handleTxt = (bk.handle || "@synkcut").trim().toUpperCase();
+  const rightMeta = (project.meta?.name || "STUDIO").trim().slice(0, 18).toUpperCase();
+  ctx.save();
+  ctx.globalAlpha = 0.48 * enter;
+  ctx.fillStyle = "#F1F5F9";
+  ctx.font = `600 ${Math.round(18 * u)}px ${monoFont}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  // Left vertical rail
+  ctx.save();
+  ctx.translate(38 * u, height * 0.42);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText(handleTxt, 0, 0);
+  ctx.restore();
+
+  // Right vertical rail
+  ctx.save();
+  ctx.translate(width - 38 * u, height * 0.34);
+  ctx.rotate(Math.PI / 2);
+  ctx.fillStyle = accentColor;
+  ctx.fillText(`${String(sceneIdx + 1).padStart(2, "0")} // ${rightMeta}`, 0, 0);
+  ctx.restore();
+  ctx.restore();
+
+  // 4. Animated Top-Left Editorial Chapter Title Block (skip if user manually placed a top overlay)
+  const hasTopOverlay = (scene.overlays ?? []).some(
+    (o) =>
+      o &&
+      o.type !== "split_screen" &&
+      (o.type === "hook_headline" || o.type === "notification_banner" || o.type === "promo_badge")
+  );
+  if (!hasTopOverlay) {
+    const numStr = String(sceneIdx + 1).padStart(2, "0");
+    const roleTag =
+      scene.role === "hook"
+        ? "HIGHLIGHT"
+        : scene.role === "cta"
+          ? "TAKEAWAY"
+          : "KEY POINT";
+    const eyebrow = `${numStr} // ${roleTag}`;
+    const headline = extractFootageHeadline(scene);
+
+    const blockX = 72 * u - (1 - enter) * 34 * u;
+    const blockY = 124 * u;
+
+    ctx.save();
+    ctx.globalAlpha = enter;
+
+    // Eyebrow crisp solid tag + animated horizontal accent line
+    ctx.font = `800 ${Math.round(21 * u)}px ${monoFont}`;
+    const ebW = ctx.measureText(eyebrow).width + 28 * u;
+    const ebH = 38 * u;
+    ctx.fillStyle = accentColor;
+    roundRectPath(ctx, blockX, blockY, ebW, ebH, 4 * u);
+    ctx.fill();
+    ctx.fillStyle = accentInk;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(eyebrow, blockX + 14 * u, blockY + ebH / 2 + 1 * u);
+
+    // Extending accent hairline to right of eyebrow
+    const ruleW = 92 * u * lineEnter;
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(blockX + ebW + 14 * u, blockY + ebH / 2 - 1.5 * u, ruleW, 3 * u);
+
+    // Headline block (Slanted impact banner on Hook/CTA, crisp left-bar dark card on Body)
+    const headY = blockY + ebH + 14 * u;
+    ctx.font = `900 ${Math.round(54 * u)}px ${headingFont}`;
+    const headTextW = Math.min(width * 0.72, ctx.measureText(headline).width);
+
+    if (scene.role === "hook" || scene.role === "cta") {
+      // Slanted accent highlight banner (MX Fest style)
+      const padX = 24 * u;
+      const boxW = headTextW + padX * 2;
+      const boxH = 74 * u;
+      const skew = 14 * u;
+      ctx.save();
+      ctx.fillStyle = "rgba(9, 12, 16, 0.86)";
+      ctx.beginPath();
+      ctx.moveTo(blockX + skew, headY);
+      ctx.lineTo(blockX + boxW + skew, headY);
+      ctx.lineTo(blockX + boxW, headY + boxH);
+      ctx.lineTo(blockX, headY + boxH);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(blockX, headY, 6 * u, boxH);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(headline, blockX + padX, headY + boxH / 2 + 2 * u, width * 0.7);
+      ctx.restore();
+    } else {
+      // Crisp dark translucent card + left vertical accent bar (ADAPT. style)
+      const padX = 22 * u;
+      const boxW = headTextW + padX * 2;
+      const boxH = 72 * u;
+      ctx.fillStyle = "rgba(9, 12, 16, 0.82)";
+      roundRectPath(ctx, blockX, headY, boxW, boxH, 6 * u);
+      ctx.fill();
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(blockX, headY, 6 * u, boxH);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(headline, blockX + padX, headY + boxH / 2 + 2 * u, width * 0.7);
+    }
+
+    // Subtle live scene progress bar under headline
+    const progW = Math.max(24 * u, (headTextW + 44 * u) * Math.max(0.08, sceneProgress));
+    ctx.fillStyle = "rgba(255,255,255,0.18)";
+    ctx.fillRect(blockX, headY + 78 * u, headTextW + 44 * u, 3 * u);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(blockX, headY + 78 * u, progW, 3 * u);
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderProjectFrame(
   ctx: CanvasRenderingContext2D,
   project: SynkcutProject,
@@ -1064,6 +1278,23 @@ export function renderProjectFrame(
     Boolean(options.isPosterThumbnail),
     settledPreview
   );
+
+  // 1B. Editorial Motion HUD on Camera Footage Scenes (never plain/naked raw footage!)
+  if (scene.visualSource !== "motion") {
+    drawFootageMotionHud(
+      ctx,
+      width,
+      height,
+      project,
+      scene,
+      Math.max(0, sceneIdx),
+      sceneLocalMs,
+      sceneProgress,
+      accentColor,
+      settledPreview,
+      customDesign
+    );
+  }
 
   // 2. Scene overlays (Hook Headline, Native Notification, Promo Badge, Doodle Marker)
   const overlays = Array.isArray(scene.overlays) ? scene.overlays : [];

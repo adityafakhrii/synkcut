@@ -169,6 +169,14 @@ pub struct HyperframeFootageSegment {
     pub caption_text: Option<String>,
     #[serde(default)]
     pub words: Vec<HyperframeSegmentWord>,
+    #[serde(default)]
+    pub eyebrow: Option<String>,
+    #[serde(default)]
+    pub headline: Option<String>,
+    #[serde(default)]
+    pub brand_handle: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -702,6 +710,17 @@ fn escape_ass_text(s: &str) -> String {
         .to_string()
 }
 
+fn hex_to_ass_bgr(hex: &str, fallback_bgr: &str) -> String {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        let r = &clean[0..2];
+        let g = &clean[2..4];
+        let b = &clean[4..6];
+        return format!("&H00{b}{g}{r}").to_uppercase();
+    }
+    fallback_bgr.to_string()
+}
+
 fn write_segment_ass_subtitles(
     ass_path: &Path,
     seg: &HyperframeFootageSegment,
@@ -709,8 +728,18 @@ fn write_segment_ass_subtitles(
     out_h: u32,
 ) -> bool {
     let seg_dur = (seg.end_sec - seg.start_sec).max(0.2);
-    let font_size = if out_w >= 1000 { 54 } else { 36 };
-    let margin_v = if out_h >= 1800 { 260 } else { 175 };
+    let scale = (out_w as f64) / 1080.0;
+    let font_size = (54.0 * scale).round() as u32;
+    let eyebrow_size = (22.0 * scale).round() as u32;
+    let head_size = (50.0 * scale).round() as u32;
+    let handle_size = (18.0 * scale).round() as u32;
+    let margin_v = (260.0 * scale).round() as u32;
+    let accent_ass = seg
+        .accent_color
+        .as_deref()
+        .map(|h| hex_to_ass_bgr(h, "&H009DE538"))
+        .unwrap_or_else(|| "&H009DE538".to_string());
+
     let mut lines = vec![
         "[Script Info]".to_string(),
         "ScriptType: v4.00+".to_string(),
@@ -720,7 +749,16 @@ fn write_segment_ass_subtitles(
         "[V4+ Styles]".to_string(),
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding".to_string(),
         format!(
-            "Style: Default,Segoe UI,{font_size},&H00FFFFFF,&H0038E59D,&H00141413,&H96000000,-1,0,0,0,100,100,0,0,1,4,2,2,72,72,{margin_v},1"
+            "Style: Default,Segoe UI,{font_size},&H00FFFFFF,{accent_ass},&H00141413,&H96000000,-1,0,0,0,100,100,0,0,1,4,2,2,72,72,{margin_v},1"
+        ),
+        format!(
+            "Style: HudEyebrow,Consolas,{eyebrow_size},&H00121418,{accent_ass},{accent_ass},{accent_ass},-1,0,0,0,100,100,1.5,0,3,8,0,7,0,0,0,1"
+        ),
+        format!(
+            "Style: HudHeadline,Segoe UI,{head_size},&H00FFFFFF,{accent_ass},&H20101216,&H20101216,-1,0,0,0,100,100,0,0,3,14,0,7,0,0,0,1"
+        ),
+        format!(
+            "Style: HudHandle,Consolas,{handle_size},&H80F1F5F9,{accent_ass},&H00000000,&H00000000,-1,0,0,0,100,100,1.2,0,1,1,0,9,0,0,0,1"
         ),
         "".to_string(),
         "[Events]".to_string(),
@@ -728,6 +766,60 @@ fn write_segment_ass_subtitles(
     ];
 
     let mut added = 0usize;
+
+    // Animated Top-Left Editorial Motion HUD (slides in cleanly at start of camera clip!)
+    let hx = (72.0 * scale).round() as i32;
+    let hx_start = (36.0 * scale).round() as i32;
+    let ey_y = (126.0 * scale).round() as i32;
+    let hd_y = (182.0 * scale).round() as i32;
+    if let Some(ref eb) = seg.eyebrow {
+        let eb_clean = escape_ass_text(eb);
+        if !eb_clean.is_empty() {
+            lines.push(format!(
+                "Dialogue: 2,{},{},HudEyebrow,,0,0,0,,{{\\move({},{},{},{},0,360)\\fad(180,120)}} {} ",
+                format_ass_time(0.0),
+                format_ass_time(seg_dur),
+                hx_start,
+                ey_y,
+                hx,
+                ey_y,
+                eb_clean
+            ));
+            added += 1;
+        }
+    }
+    if let Some(ref hd) = seg.headline {
+        let hd_clean = escape_ass_text(hd);
+        if !hd_clean.is_empty() {
+            lines.push(format!(
+                "Dialogue: 2,{},{},HudHeadline,,0,0,0,,{{\\move({},{},{},{},60,420)\\fad(220,120)}} {} ",
+                format_ass_time(0.0),
+                format_ass_time(seg_dur),
+                hx_start,
+                hd_y,
+                hx,
+                hd_y,
+                hd_clean
+            ));
+            added += 1;
+        }
+    }
+    if let Some(ref handle) = seg.brand_handle {
+        let h_clean = escape_ass_text(handle);
+        if !h_clean.is_empty() {
+            let rx = (out_w as i32) - (56.0 * scale).round() as i32;
+            let ry = (56.0 * scale).round() as i32;
+            lines.push(format!(
+                "Dialogue: 1,{},{},HudHandle,,0,0,0,,{{\\pos({},{})\\fad(180,120)}}{}",
+                format_ass_time(0.0),
+                format_ass_time(seg_dur),
+                rx,
+                ry,
+                h_clean
+            ));
+            added += 1;
+        }
+    }
     if !seg.words.is_empty() {
         for chunk in seg.words.chunks(4) {
             let Some(first) = chunk.first() else { continue };
@@ -1388,6 +1480,10 @@ mod tests {
                     HyperframeSegmentWord { word: "B-Roll".into(), start_sec: 0.4, end_sec: 0.9 },
                     HyperframeSegmentWord { word: "Kamera".into(), start_sec: 0.9, end_sec: 1.5 },
                 ],
+                eyebrow: Some("01 // HIGHLIGHT".to_string()),
+                headline: Some("ADAPT + AI".to_string()),
+                brand_handle: Some("@ADITYAFAKHRII".to_string()),
+                accent_color: Some("#38E59D".to_string()),
             };
             render_footage_segment_ffmpeg(
                 &ffmpeg,
@@ -1413,6 +1509,10 @@ mod tests {
                 motion_preset: Some("smooth_ken_burns".to_string()),
                 caption_text: Some("Split Screen B-Roll".to_string()),
                 words: vec![],
+                eyebrow: Some("02 // KEY POINT".to_string()),
+                headline: Some("SPLIT SCREEN".to_string()),
+                brand_handle: None,
+                accent_color: None,
             };
             render_footage_segment_ffmpeg(
                 &ffmpeg,
