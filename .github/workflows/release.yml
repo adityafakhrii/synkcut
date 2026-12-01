@@ -81,6 +81,11 @@ jobs:
           APP_PATH="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Synkcut.app"
           test -d "${APP_PATH}"
 
+          # Verify macOS Info.plist matches package.json version before packaging DMG
+          PLIST_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_PATH}/Contents/Info.plist")"
+          echo "Bundled macOS Synkcut.app version: ${PLIST_VER} (expected: ${VERSION})"
+          test "${PLIST_VER}" = "${VERSION}"
+
           # Ad-hoc sign so Apple Silicon macOS accepts the app bundle cleanly
           codesign --force --deep --sign - "${APP_PATH}"
 

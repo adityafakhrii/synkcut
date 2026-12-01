@@ -25,11 +25,11 @@ EXACT AUDIO TRANSCRIPT INJECTION (MANDATORY):
 Inside `<script type="module">`, ALWAYS read:
 ```js
 const TRANSCRIPT = /*TRANSCRIPT*/null || window.__SYNKCUT_TRANSCRIPT__ || { totalDurationSec: 30, fps: 30, beats: [], words: [] };
-const BEATS = TRANSCRIPT.beats || [];
-const ALL_WORDS = TRANSCRIPT.words || [];
+const BEATS = TRANSCRIPT.beats || []; // each item: { id, role, title, text, startSec, speechEndSec, endSec, words }
+const ALL_WORDS = TRANSCRIPT.words || []; // each item: { word: "string", start: 0.12, end: 0.45 } (NEVER use w.text alone without fallback!)
 const TOTAL_SEC = Math.max(4, TRANSCRIPT.totalDurationSec || 30);
 ```
-Group `BEATS` evenly into 4 or 5 Editorial Acts (`act0..act4` with exact start/end seconds from `BEATS` so every transition locks 100% to the Neural TTS voiceover!).
+Group `BEATS` evenly into 4 or 5 Editorial Acts (`act0..act4` with exact start/end seconds from `BEATS` so every transition locks 100% to the Neural TTS voiceover!). NEVER print `undefined` or `NaN` — ALWAYS read word text via `(w && (w.word || w.text) || '')`!
 
 BUILT-IN `S3` ARCHITECTURAL 3D MAQUETTE KIT (`./vendor/s3-kit.js`):
 - `const { renderer, scene, camera } = S3.createStudioWorld(canvas, { width:1080, height:1920, fogHex:0xe7ecf1, isDark:false, fov:34 });`
@@ -154,10 +154,32 @@ EXACT AUDIO TRANSCRIPT INJECTION (MANDATORY):
 Inside `<script>`:
 ```js
 const TRANSCRIPT = /*TRANSCRIPT*/null || window.__SYNKCUT_TRANSCRIPT__ || { totalDurationSec: 30, fps: 30, beats: [], words: [] };
-const BEATS = TRANSCRIPT.beats || [];
-const ALL_WORDS = TRANSCRIPT.words || [];
+const BEATS = TRANSCRIPT.beats || []; // item shape: { id, role, title, text, startSec, speechEndSec, endSec, words }
+const ALL_WORDS = TRANSCRIPT.words || []; // item shape: { word: "kata", start: 0.12, end: 0.45 }
 const TOTAL_SEC = Math.max(4, TRANSCRIPT.totalDurationSec || 30);
+
+function updateSubtitles(time) {
+  const el = document.getElementById('subtitle-bar');
+  if (!el || !ALL_WORDS.length) { if (el) el.innerHTML = ''; return; }
+  let activeIdx = ALL_WORDS.findIndex((w) => time >= (w.start ?? 0) && time <= (w.end ?? 0));
+  if (activeIdx < 0) {
+    for (let i = ALL_WORDS.length - 1; i >= 0; i--) {
+      if (time >= (ALL_WORDS[i].start ?? 0)) { activeIdx = i; break; }
+    }
+  }
+  if (activeIdx < 0) activeIdx = 0;
+  const chunkSize = 4;
+  const startIdx = Math.floor(activeIdx / chunkSize) * chunkSize;
+  const chunk = ALL_WORDS.slice(startIdx, startIdx + chunkSize);
+  el.innerHTML = chunk.map((w, i) => {
+    const label = String((w && (w.word || w.text)) || '').trim();
+    if (!label) return '';
+    const isActive = (startIdx + i) === activeIdx;
+    return `<span class="${isActive ? 'sub-word active' : 'sub-word'}">${label}</span>`;
+  }).join(' ');
+}
 ```
+CRITICAL ANTI-UNDEFINED RULE: NEVER render `undefined`, `null`, or `NaN` anywhere on screen! Always use the `updateSubtitles(time)` pattern above reading `w.word` (NOT `w.text` alone) and `w.start` / `w.end`!
 
 NON-NEGOTIABLE ANTI-OVERLAP CSS ARCHITECTURE (1080x1920):
 - Wrap every Act in `.act` (`position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 36px; padding: 108px 72px 300px 72px; opacity: 0; visibility: hidden;`).
@@ -639,6 +661,45 @@ pub async fn ai_generate_hyperframe_video(
 
     // PASS 2: Antigravity-style Live 3-Frame CDP Vision Self-Critique & Impeccable Polish!
     let total_sec_f64 = (total_ms as f64) / 1000.0;
+    let critic_words: Vec<WordTimestamp> = if !synced_words.is_empty() {
+        synced_words.clone()
+    } else {
+        let mut fallback = Vec::new();
+        for b in &synced_beats {
+            let tokens: Vec<&str> = b.text.split_whitespace().filter(|w| !w.is_empty()).collect();
+            if tokens.is_empty() {
+                continue;
+            }
+            let span = b.end_ms.saturating_sub(b.start_ms).max(400) as f64;
+            let step = span / (tokens.len() as f64);
+            for (i, tok) in tokens.iter().enumerate() {
+                let ws = b.start_ms + ((i as f64) * step).round() as u64;
+                let we = b.start_ms + (((i + 1) as f64) * step).round() as u64;
+                fallback.push(WordTimestamp {
+                    word: (*tok).to_string(),
+                    start_ms: ws,
+                    end_ms: we.max(ws + 40),
+                });
+            }
+        }
+        fallback
+    };
+    let word_to_json = |w: &WordTimestamp| {
+        let s = (w.start_ms as f64) / 1000.0;
+        let e = (w.end_ms as f64) / 1000.0;
+        json!({
+            "word": w.word,
+            "text": w.word,
+            "label": w.word,
+            "w": w.word,
+            "start": s,
+            "end": e,
+            "startSec": s,
+            "endSec": e,
+            "startMs": w.start_ms,
+            "endMs": w.end_ms
+        })
+    };
     let transcript_for_critic = json!({
         "totalDurationSec": (total_sec_f64 * 1000.0).round() / 1000.0,
         "fps": 30,
@@ -651,24 +712,18 @@ pub async fn ai_generate_hyperframe_video(
                 "role": b.role,
                 "title": b.title,
                 "text": b.text,
+                "start": ss,
+                "end": es,
                 "startSec": ss,
                 "speechEndSec": es,
                 "endSec": es,
-                "words": synced_words.iter()
+                "words": critic_words.iter()
                     .filter(|w| (w.end_ms as f64) / 1000.0 > ss && (w.start_ms as f64) / 1000.0 < es)
-                    .map(|w| json!({
-                        "word": w.word,
-                        "start": (w.start_ms as f64) / 1000.0,
-                        "end": (w.end_ms as f64) / 1000.0
-                    }))
+                    .map(&word_to_json)
                     .collect::<Vec<_>>()
             })
         }).collect::<Vec<_>>(),
-        "words": synced_words.iter().map(|w| json!({
-            "word": w.word,
-            "start": (w.start_ms as f64) / 1000.0,
-            "end": (w.end_ms as f64) / 1000.0
-        })).collect::<Vec<_>>()
+        "words": critic_words.iter().map(&word_to_json).collect::<Vec<_>>()
     });
     let safe_tr_json = transcript_for_critic.to_string().replace("</", "<\\/");
     let critic_preview_html = if polished_html.contains("/*TRANSCRIPT*/null") {
@@ -709,10 +764,11 @@ pub async fn ai_generate_hyperframe_video(
                 format!(
                     "Kamu adalah Principal 2D Motion Visual Critic di Synkcut v3.5.\n\
                     Inspeksi 3 screenshot ASLI hasil render HTML5 + CSS Flex/Grid + SVG + GSAP 2D di awal, tengah, dan akhir video.\n\
-                    AUDIT KETAT 5 HAL WAJIB:\n\
+                    AUDIT KETAT 6 HAL WAJIB:\n\
+                    0. ZERO UNDEFINED / NAN: Jika ada tulisan `undefined`, `null`, `NaN`, atau `[object Object]` di layar (terutama di subtitle bawah!), itu BUG KRITIS — WAJIB perbaiki `updateSubtitles` agar membaca `w.word` + `w.start` + `w.end` dan set `needsPolish: true`!\n\
                     1. ZERO TABRAKAN & OVERFLOW: Cek apakah ada teks yang saling menimpa, terpotong di tepi kiri/kanan, keluar dari kartu, atau menabrak subtitle karaoke di `bottom: 132px`. Jika ada, perbaiki dengan CSS Flex/Grid spacing, `overflow-wrap: break-word`, dan `padding-bottom: 300px`.\n\
                     2. KONTRAS & TIPOGRAFI MOBILE: Pastikan semua teks & subtitle memiliki kontras >= 4.5:1 (dilarang teks putih di background terang atau teks gelap di background gelap) dengan ukuran judul 56–72px dan subtitle 42–46px.\n\
-                    3. KEKAYAAN VISUAL SVG: Jika panggung tengah (`.act-stage`) terlihat kosong, terlalu sepi, atau hanya berisi teks polos tanpa ilustrasi SVG / diagram / grafik / mockup visual, WAJIB tambahkan elemen `<svg>` vektor dan animasi GSAP yang hidup!\n\
+                    3. KEKAYAAN VISUAL SVG: Jika panggung tengah (`.act-stage`) terlihat kosong, terlalu sepi, atau hanya berisi kotak teks polos tanpa ilustrasi SVG / diagram / grafik / mockup visual, WAJIB tambahkan elemen `<svg>` vektor besar yang hidup dan dianimasikan GSAP!\n\
                     4. AKURASI TEMA: Pastikan palet warna mengikuti Design Reference & Prompt User (bukan default pucat yang meleset).\n\
                     5. PERTAHANKAN `/*TRANSCRIPT*/null`, `./vendor/gsap.min.js`, `window.render(t)`, dan `window.__timelines`.\n\
                     Balas HANYA JSON: {{\"needsPolish\": true|false, \"critique\": \"1 kalimat temuan\", \"html\": \"<!DOCTYPE html>...HTML lengkap yang sudah dipoles (isi hanya jika needsPolish=true)...</html>\"}}\n\n\

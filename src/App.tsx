@@ -582,7 +582,7 @@ export default function App() {
             className="font-mono-num text-[11px]"
             style={{ color: "var(--text-muted)" }}
           >
-            v3.4.1
+            v{__SYNKCUT_VERSION__}
           </span>
         </div>
 
