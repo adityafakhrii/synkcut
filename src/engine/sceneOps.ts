@@ -11,6 +11,7 @@ import type {
   DesignCardStyle,
   DesignCornerStyle,
   DesignFontFamily,
+  FootageHudConfig,
   FootageLibraryItem,
   MotionPreset,
   SceneItem,
@@ -695,6 +696,23 @@ export function normalizeProject(
           ? sanitizeAiMotionSpec(s.aiMotion, text || "AI Motion")
           : null;
 
+    const rawHud =
+      s.footageHud && typeof s.footageHud === "object"
+        ? (s.footageHud as Record<string, unknown>)
+        : origMatch?.footageHud && typeof origMatch.footageHud === "object"
+          ? (origMatch.footageHud as unknown as Record<string, unknown>)
+          : null;
+    const footageHud: FootageHudConfig | null = rawHud
+      ? {
+          enabled: typeof rawHud.enabled === "boolean" ? rawHud.enabled : true,
+          showHeadline: typeof rawHud.showHeadline === "boolean" ? rawHud.showHeadline : true,
+          eyebrow: typeof rawHud.eyebrow === "string" ? rawHud.eyebrow : undefined,
+          headline: typeof rawHud.headline === "string" ? rawHud.headline : undefined,
+          showTicker: typeof rawHud.showTicker === "boolean" ? rawHud.showTicker : true,
+          tickerText: typeof rawHud.tickerText === "string" ? rawHud.tickerText : undefined,
+        }
+      : null;
+
     return {
       id,
       role,
@@ -703,6 +721,7 @@ export function normalizeProject(
       text,
       visualSource,
       aiMotion,
+      footageHud,
       media: {
         path: mediaPath,
         secondaryPath,
@@ -1396,6 +1415,17 @@ export function summarizeProjectDiff(before: SynkcutProject, after: SynkcutProje
     if (bSfx !== aSfx) {
       changes.push(`Scene ${i + 1} SFX → ${aSfx === "none" ? "Dihapus" : aSfx}`);
     }
+    const bHud = JSON.stringify(b.footageHud ?? null);
+    const aHud = JSON.stringify(a.footageHud ?? null);
+    if (bHud !== aHud) {
+      if (a.footageHud?.enabled === false) {
+        changes.push(`Scene ${i + 1} Motion HUD dimatikan`);
+      } else if (a.footageHud?.headline && a.footageHud.headline !== b.footageHud?.headline) {
+        changes.push(`Scene ${i + 1} Judul HUD → "${a.footageHud.headline}"`);
+      } else {
+        changes.push(`Scene ${i + 1} Motion HUD diperbarui`);
+      }
+    }
     const bDur = (b.endMs ?? 0) - (b.startMs ?? 0);
     const aDur = (a.endMs ?? 0) - (a.startMs ?? 0);
     if (Math.abs(bDur - aDur) >= 100) {
@@ -1404,4 +1434,96 @@ export function summarizeProjectDiff(before: SynkcutProject, after: SynkcutProje
   }
 
   return changes.slice(0, 6);
+}
+
+/**
+ * Strips internal production meta prefixes (e.g. "Hook ", "Body ", "CTA ", "Scene 1 ")
+ * from AI-generated fallback titles so camera footage headlines always read naturally for viewers.
+ */
+function stripEditorialMetaWords(raw: string): string {
+  return raw
+    .replace(/^\s*(?:hook|body|cta|intro|opening|closing|outro|pembuka|penutup|scene\s*\d+|beat\s*\d+)\s*[:\-–—/|]*\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export interface ResolvedFootageHud {
+  enabled: boolean;
+  showHeadline: boolean;
+  showTicker: boolean;
+  eyebrow: string;
+  headline: string;
+  autoEyebrow: string;
+  autoHeadline: string;
+  tickerText: string;
+  autoTickerText: string;
+}
+
+/**
+ * Single source of truth for Camera Footage Motion HUD text across Studio Preview,
+ * Atur Manual placeholders, and Hybrid FFmpeg MP4 Export.
+ */
+export function resolveFootageHudDisplay(
+  scene: SceneItem,
+  sceneIdx: number,
+  projectName?: string | null,
+  brandHandle?: string | null
+): ResolvedFootageHud {
+  const numStr = String(sceneIdx + 1).padStart(2, "0");
+  const roleTag =
+    scene.role === "hook"
+      ? "HIGHLIGHT"
+      : scene.role === "cta"
+        ? "TAKEAWAY"
+        : "KEY POINT";
+  const autoEyebrow = `${numStr} // ${roleTag}`;
+
+  // Compute clean auto headline fallback (never leaking raw "HOOK ..." meta labels)
+  const rawAiTitle = scene.aiMotion?.title?.trim() ?? "";
+  const cleanedAiTitle = stripEditorialMetaWords(rawAiTitle);
+  let autoHeadline = "";
+  if (cleanedAiTitle.length >= 2) {
+    autoHeadline = cleanedAiTitle.split(/\s+/).slice(0, 4).join(" ").toUpperCase();
+  } else {
+    const words = String(scene.text || "")
+      .replace(/[^\p{L}\p{N}\s%-]/gu, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const stopWords = new Set([
+      "yang", "dan", "di", "ke", "dari", "ini", "itu", "untuk", "dengan", "kita", "kami", "adalah", "atau",
+    ]);
+    const meaningful = words.filter((w) => w.length > 2 && !stopWords.has(w.toLowerCase()));
+    const picked = (meaningful.length >= 2 ? meaningful : words).slice(0, 3);
+    autoHeadline = (picked.join(" ") || roleTag).toUpperCase();
+  }
+
+  const hud = scene.footageHud;
+  const enabled = hud?.enabled !== false;
+  const showHeadline = enabled && hud?.showHeadline !== false;
+  const showTicker = enabled && hud?.showTicker !== false;
+
+  const customHeadline = typeof hud?.headline === "string" ? hud.headline.trim() : "";
+  const customEyebrow = typeof hud?.eyebrow === "string" ? hud.eyebrow.trim() : "";
+  const customTicker = typeof hud?.tickerText === "string" ? hud.tickerText.trim() : "";
+
+  const headline = (customHeadline || autoHeadline).toUpperCase();
+  const eyebrow = (customEyebrow || autoEyebrow).toUpperCase();
+
+  const handleUpper = (brandHandle || "@synkcut").trim().toUpperCase();
+  const projectShort = (projectName || "STUDIO").trim().slice(0, 18).toUpperCase();
+  const autoTickerText = `${handleUpper} // ${projectShort} • ${eyebrow} • ${headline}`;
+  const tickerText = (customTicker || autoTickerText).toUpperCase();
+
+  return {
+    enabled,
+    showHeadline,
+    showTicker,
+    eyebrow,
+    headline,
+    autoEyebrow,
+    autoHeadline,
+    tickerText,
+    autoTickerText,
+  };
 }

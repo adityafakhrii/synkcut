@@ -12,6 +12,7 @@ import { renderAiMotionScene } from "./aiMotionRenderer";
 import { buildBeatRenderState, renderFreeformBeat } from "./freeformMotionRenderer";
 import { renderDiorama3DFrame } from "./diorama3dRenderer";
 import { loadBrandKit } from "../lib/brandKit";
+import { resolveFootageHudDisplay } from "./sceneOps";
 
 export interface RenderFrameOptions {
   videoElement?: HTMLVideoElement | null;
@@ -993,28 +994,9 @@ function drawSafeZoneOverlay(ctx: CanvasRenderingContext2D, width: number, heigh
   ctx.restore();
 }
 
-function extractFootageHeadline(scene: SceneItem): string {
-  const explicit = scene.aiMotion?.title?.trim();
-  if (explicit && explicit.length >= 2) {
-    return explicit.split(/\s+/).slice(0, 4).join(" ").toUpperCase();
-  }
-  const words = String(scene.text || "")
-    .replace(/[^\p{L}\p{N}\s%-]/gu, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return scene.role.toUpperCase();
-  // Pick a crisp 2-3 word impact phrase
-  const stopWords = new Set(["yang", "dan", "di", "ke", "dari", "ini", "itu", "untuk", "dengan", "kita", "kami", "adalah", "atau"]);
-  const meaningful = words.filter((w) => w.length > 2 && !stopWords.has(w.toLowerCase()));
-  const picked = (meaningful.length >= 2 ? meaningful : words).slice(0, 3);
-  return picked.join(" ").toUpperCase();
-}
-
 /**
  * Animated Editorial Motion HUD layered over raw camera footage scenes (inspired by MX Fest / modern Reels).
- * Keeps the center speaker/subject 100% clear while adding animated top-left chapter typography,
- * corner registration ticks, vertical brand handle rail, and subtitle scrim.
+ * Keeps the center speaker/subject 100% clear while respecting user-editable `scene.footageHud` settings!
  */
 function drawFootageMotionHud(
   ctx: CanvasRenderingContext2D,
@@ -1029,6 +1011,8 @@ function drawFootageMotionHud(
   settledPreview: boolean,
   customDesign?: CustomDesignDirection | null
 ) {
+  const bk = loadBrandKit();
+  const hud = resolveFootageHudDisplay(scene, sceneIdx, project.meta?.name, bk.handle);
   const u = width / 1080;
   const enter = settledPreview ? 1 : easeOutCubic(Math.min(1, sceneLocalMs / 440));
   const lineEnter = settledPreview ? 1 : easeOutCubic(Math.min(1, Math.max(0, (sceneLocalMs - 110) / 420)));
@@ -1038,18 +1022,24 @@ function drawFootageMotionHud(
 
   ctx.save();
 
-  // 1. Subtle Top & Bottom Editorial Scrims (guarantees crisp title & subtitle contrast over raw footage)
+  // Always keep a subtle bottom scrim for subtitle readability, even if Motion HUD is turned off!
+  const botGrad = ctx.createLinearGradient(0, height * 0.72, 0, height);
+  botGrad.addColorStop(0, "rgba(7, 10, 14, 0)");
+  botGrad.addColorStop(1, "rgba(7, 10, 14, 0.62)");
+  ctx.fillStyle = botGrad;
+  ctx.fillRect(0, height * 0.72, width, height * 0.28);
+
+  if (!hud.enabled) {
+    ctx.restore();
+    return;
+  }
+
+  // 1. Subtle Top Editorial Scrim (guarantees crisp headline contrast over raw footage)
   const topGrad = ctx.createLinearGradient(0, 0, 0, height * 0.25);
   topGrad.addColorStop(0, "rgba(7, 10, 14, 0.56)");
   topGrad.addColorStop(1, "rgba(7, 10, 14, 0)");
   ctx.fillStyle = topGrad;
   ctx.fillRect(0, 0, width, height * 0.25);
-
-  const botGrad = ctx.createLinearGradient(0, height * 0.72, 0, height);
-  botGrad.addColorStop(0, "rgba(7, 10, 14, 0)");
-  botGrad.addColorStop(1, "rgba(7, 10, 14, 0.68)");
-  ctx.fillStyle = botGrad;
-  ctx.fillRect(0, height * 0.72, width, height * 0.28);
 
   // 2. Crisp 4-Corner Studio Registration Marks + Subtle Diagonal Accent Slash
   const pad = 42 * u;
@@ -1083,7 +1073,6 @@ function drawFootageMotionHud(
   ctx.restore();
 
   // 3. Subtle Vertical Side Rail Metadata (Brand Kit Handle Left + Project Label Right)
-  const bk = loadBrandKit();
   const handleTxt = (bk.handle || "@synkcut").trim().toUpperCase();
   const rightMeta = (project.meta?.name || "STUDIO").trim().slice(0, 18).toUpperCase();
   ctx.save();
@@ -1109,23 +1098,16 @@ function drawFootageMotionHud(
   ctx.restore();
   ctx.restore();
 
-  // 4. Animated Top-Left Editorial Chapter Title Block (skip if user manually placed a top overlay)
+  // 4. Animated Top-Left Editorial Chapter Title Block (skip if disabled or user manually placed a top overlay)
   const hasTopOverlay = (scene.overlays ?? []).some(
     (o) =>
       o &&
       o.type !== "split_screen" &&
       (o.type === "hook_headline" || o.type === "notification_banner" || o.type === "promo_badge")
   );
-  if (!hasTopOverlay) {
-    const numStr = String(sceneIdx + 1).padStart(2, "0");
-    const roleTag =
-      scene.role === "hook"
-        ? "HIGHLIGHT"
-        : scene.role === "cta"
-          ? "TAKEAWAY"
-          : "KEY POINT";
-    const eyebrow = `${numStr} // ${roleTag}`;
-    const headline = extractFootageHeadline(scene);
+  if (hud.showHeadline && !hasTopOverlay) {
+    const eyebrow = hud.eyebrow;
+    const headline = hud.headline;
 
     const blockX = 72 * u - (1 - enter) * 34 * u;
     const blockY = 124 * u;
@@ -1204,13 +1186,12 @@ function drawFootageMotionHud(
   }
 
   // 5. Animated Bottom Editorial Ticker Marquee Strip (MX Fest energy, safely below karaoke captions)
-  {
+  if (hud.showTicker) {
     const tickerH = 38 * u;
     const tickerY = height - pad - tickerH;
     const tickerX = pad + 26 * u;
     const tickerW = width - (pad + 26 * u) * 2;
-    const headlineShort = extractFootageHeadline(scene);
-    const chunkText = `${handleTxt}  //  ${rightMeta}  •  ${headlineShort}  •  `;
+    const chunkText = `${hud.tickerText}  •  `;
 
     ctx.save();
     ctx.globalAlpha = 0.88 * enter;

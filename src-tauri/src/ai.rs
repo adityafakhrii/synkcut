@@ -2675,6 +2675,27 @@ fn sanitize_single_scene_from_patch(
         .unwrap_or_default();
     obj.insert("overlays".to_string(), Value::Array(overlays_arr));
 
+    // Preserve or merge user-editable `footageHud` for camera footage scenes
+    if let Some(raw_hud) = raw_scene.get("footageHud").and_then(Value::as_object) {
+        let orig_hud = matched_orig
+            .and_then(|o| o.get("footageHud"))
+            .and_then(Value::as_object);
+        let mut merged_hud = orig_hud.cloned().unwrap_or_default();
+        for key in ["enabled", "showHeadline", "showTicker"] {
+            if let Some(b) = raw_hud.get(key).and_then(Value::as_bool) {
+                merged_hud.insert(key.to_string(), Value::Bool(b));
+            }
+        }
+        for key in ["eyebrow", "headline", "tickerText"] {
+            if let Some(s) = raw_hud.get(key).and_then(Value::as_str) {
+                merged_hud.insert(key.to_string(), Value::String(s.to_string()));
+            }
+        }
+        obj.insert("footageHud".to_string(), Value::Object(merged_hud));
+    } else if let Some(orig_hud) = matched_orig.and_then(|o| o.get("footageHud")).cloned() {
+        obj.insert("footageHud".to_string(), orig_hud);
+    }
+
     // Remove temporary helper keys
     obj.remove("footageIndex");
     obj.remove("trimStartMs");
@@ -2952,8 +2973,11 @@ pub async fn ai_copilot_patch(
     }
     let resolved = byok::resolve_active_provider(&app)?;
 
-    // Send a compact summary (omit huge words[], base64 thumbnails, and unselected scene codes to save BYOK tokens!)
+    // Send a compact summary (omit huge words[], base64 thumbnails, hyperframe HTML, and unselected scene codes to save BYOK tokens!)
     let mut compact_project = project.clone();
+    if let Some(hf) = compact_project.get_mut("hyperframe").and_then(Value::as_object_mut) {
+        hf.insert("html".to_string(), json!("[hyperframe-html-preserved]"));
+    }
     if let Some(vo) = compact_project.get_mut("voiceover").and_then(Value::as_object_mut) {
         vo.insert("words".to_string(), json!([]));
     }
@@ -3047,6 +3071,7 @@ pub async fn ai_copilot_patch(
         }}\n\
         5. Jika scene lain tidak diubah dan kode-nya bertuliskan \"[custom-motion-code-preserved]\", biarkan saja atau jangan ubah scene itu (backend otomatis mempertahankan kode aslinya!).\n\
         6. Untuk mengganti klip footage/cut: ubah `footageIndex` (atau `media.path`) dan `media.trimStartMs`.\n\
+        6b. Untuk mengubah/mematikan teks judul, tag bab, atau ticker Motion HUD di atas klip kamera (`visualSource: \"footage\"`), ubah `scene.footageHud`: {{\"enabled\": true|false, \"showHeadline\": true|false, \"headline\": \"Judul baru\", \"eyebrow\": \"01 // HIGHLIGHT\", \"showTicker\": true|false, \"tickerText\": \"...\"}}.\n\
         7. Untuk mengubah arahan desain custom / gaya subtitle (termasuk \"black_pill\", \"outline_bold\", \"clean_shadow\", `captionPlacement: \"center_middle\"`): ubah `globalStyle.customDesign`.\n\
         8. Nilai captionPreset: bold_pop, clean_minimal, kinetic_punch, luxury_editorial, neon_tech.\n\
         9. Nilai transitionIn.preset: hard_cut, whip_pan, pop_zoom, glitch_flash, smooth_crossfade.\n\
@@ -3464,7 +3489,7 @@ pub async fn ai_plan_storyboard(
           \"beats\": [\n\
             {{\n\
               \"beatIndex\": 0,\n\
-              \"title\": \"Judul visual singkat 2-5 kata\",\n\
+              \"title\": \"Headline layak tayang 2-4 kata untuk penonton (DILARANG memakai kata teknis editor seperti Hook, Body, CTA, Intro, Opening, Closing, Scene, atau Beat!)\",\n\
               \"visualConcept\": \"Deskripsi konkret 1-2 kalimat tentang objek, ilustrasi, layout, dan aksi gerak yang HARUS digambar di beat ini (100% spesifik ke isi kalimat, TANPA mengulang beat sebelumnya)\",\n\
               \"emotionalIntent\": \"playful|bold|calm|urgent|luxury|editorial\",\n\
               \"skillsUsed\": [\"motion-craft-physics\", \"procedural-illustration-svg\"],\n\

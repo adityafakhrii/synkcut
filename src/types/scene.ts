@@ -422,6 +422,21 @@ export interface SceneSfx {
   volume: number;
 }
 
+export interface FootageHudConfig {
+  /** Master toggle for the editorial Motion HUD on camera footage scenes (default: true) */
+  enabled?: boolean;
+  /** Toggle top-left chapter eyebrow + headline block (default: true) */
+  showHeadline?: boolean;
+  /** Custom top-left eyebrow tag (empty/undefined = auto e.g. "01 // HIGHLIGHT") */
+  eyebrow?: string;
+  /** Custom top-left headline text (empty/undefined = auto from scene) */
+  headline?: string;
+  /** Toggle bottom animated marquee ticker strip (default: true) */
+  showTicker?: boolean;
+  /** Custom ticker text (empty/undefined = auto from handle, project & headline) */
+  tickerText?: string;
+}
+
 export interface SceneItem {
   id: string;
   role: SceneRole;
@@ -430,6 +445,8 @@ export interface SceneItem {
   text: string;
   visualSource?: SceneVisualSource;
   aiMotion?: AiMotionSpec | null;
+  /** Editable Motion HUD settings for camera footage scenes (0-token direct edit in Studio) */
+  footageHud?: FootageHudConfig | null;
   media: {
     path: string | null;
     secondaryPath?: string | null;

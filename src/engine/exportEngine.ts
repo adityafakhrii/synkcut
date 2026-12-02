@@ -21,6 +21,7 @@ import {
 } from "../lib/tauriBridge";
 import { buildPlayableHyperframeHtml, isHyperframeProject } from "./hyperframeRuntime";
 import { loadBrandKit } from "../lib/brandKit";
+import { resolveFootageHudDisplay } from "./sceneOps";
 
 export class ExportCancelledError extends Error {
   constructor() {
@@ -216,22 +217,8 @@ export async function exportProjectToMp4(
             endSec: w.endMs / 1000,
           }));
         const hasSplit = (s.overlays ?? []).some((o) => o?.type === "split_screen");
-        const roleTag =
-          s.role === "hook" ? "HIGHLIGHT" : s.role === "cta" ? "TAKEAWAY" : "KEY POINT";
-        const eyebrow = `${String(idx + 1).padStart(2, "0")} // ${roleTag}`;
-        const rawWords = String(s.text || "")
-          .replace(/[^\p{L}\p{N}\s%-]/gu, " ")
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
-        const headline = (
-          s.aiMotion?.title?.trim() ||
-          rawWords.filter((w) => w.length > 2).slice(0, 3).join(" ") ||
-          rawWords.slice(0, 3).join(" ") ||
-          roleTag
-        ).toUpperCase();
+        const hud = resolveFootageHudDisplay(s, idx, project.meta?.name, bk.handle);
         const handleUpper = (bk.handle || "@synkcut").toUpperCase();
-        const projectShort = (project.meta?.name || "STUDIO").trim().slice(0, 18).toUpperCase();
         return {
           startSec,
           endSec,
@@ -241,12 +228,12 @@ export async function exportProjectToMp4(
           motionPreset: s.motion?.preset ?? "smooth_ken_burns",
           captionText: s.text || "",
           words: segWords,
-          eyebrow,
-          headline,
-          brandHandle: handleUpper,
+          eyebrow: hud.showHeadline ? hud.eyebrow : undefined,
+          headline: hud.showHeadline ? hud.headline : undefined,
+          brandHandle: hud.enabled ? handleUpper : undefined,
           accentColor: projectAccent,
           transitionPreset: s.transitionIn?.preset ?? "pop_zoom",
-          tickerText: `${handleUpper} // ${projectShort} • ${eyebrow} • ${headline}`,
+          tickerText: hud.showTicker ? hud.tickerText : null,
         };
       });
 

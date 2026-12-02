@@ -51,6 +51,7 @@ import type {
   AiMotionTheme,
   ByokStatus,
   CaptionPreset,
+  FootageHudConfig,
   MotionPreset,
   SceneOverlay,
   SceneRole,
@@ -71,6 +72,7 @@ import {
   mergeSceneWithNeighbor,
   normalizeProject,
   reorderScenes,
+  resolveFootageHudDisplay,
   splitSceneAtTime,
   summarizeProjectDiff,
   updateSceneDuration,
@@ -292,6 +294,7 @@ export default function StudioView({
   const [directorLog, setDirectorLog] = useState<DirectorLogItem[]>([]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const directorPromptRef = useRef<HTMLTextAreaElement | null>(null);
+  const footageHudHeadlineInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const el = directorPromptRef.current;
@@ -1699,12 +1702,119 @@ export default function StudioView({
       return;
     }
 
+    const isFocusedOnFootage =
+      !targetAllScenes && Boolean(activeScene && activeScene.visualSource !== "motion");
+
+    // 0-Token Fast Local Editor for Camera Footage Motion HUD (instant, 0 API cost, 100% accurate!)
+    if (isFocusedOnFootage && activeScene) {
+      const targetIds = new Set([activeScene.id]);
+      const applyHudPatch = (
+        patch: Partial<FootageHudConfig>,
+        replyMsg: string,
+        changeLabel: string,
+        alsoSyncAiTitle?: string
+      ) => {
+        const nextProj: SynkcutProject = {
+          ...before,
+          scenes: before.scenes.map((s) =>
+            targetIds.has(s.id)
+              ? {
+                  ...s,
+                  footageHud: { ...(s.footageHud ?? {}), ...patch },
+                  aiMotion:
+                    alsoSyncAiTitle !== undefined && s.aiMotion
+                      ? { ...s.aiMotion, title: alsoSyncAiTitle }
+                      : s.aiMotion,
+                }
+              : s
+          ),
+        };
+        commitProjectChange(() => nextProj);
+        pushDirectorMessage("assistant", `${replyMsg} (instan · 0 token AI)`, {
+          changes: [changeLabel],
+          snapshotBefore: before,
+        });
+      };
+
+      const wantsHide =
+        /(hapus|hilangkan|matikan|sembunyikan|tutup|nonaktifkan|buang|remove|hide|off)/.test(lower);
+      const wantsShow = /(nyalakan|tampilkan|munculkan|aktifkan|show|on)/.test(lower);
+      const mentionsTicker = /(ticker|marquee|teks berjalan|tulisan bawah|running text)/.test(lower);
+      const mentionsHudAll = /(semua hud|semua overlay|motion hud|template footage|template di footage|overlay footage|\bhud\b)/.test(lower);
+      const mentionsHeadlineArea = /(judul|tulisan|teks|hook|headline|teks atas|tulisan atas|banner)/.test(lower);
+      const mentionsEyebrow = /(eyebrow|tag bab|label atas|highlight|key point|takeaway)/.test(lower);
+
+      // 1. Toggle ticker
+      if (mentionsTicker && (wantsHide || wantsShow)) {
+        const showTicker = wantsShow && !wantsHide;
+        applyHudPatch(
+          { showTicker },
+          showTicker
+            ? `Ticker berjalan bawah pada Scene ${activeSceneIndex + 1} sudah ditampilkan kembali.`
+            : `Ticker berjalan bawah pada Scene ${activeSceneIndex + 1} sudah dimatikan.`,
+          `Scene ${activeSceneIndex + 1} Ticker → ${showTicker ? "Aktif" : "Dimatikan"}`
+        );
+        return;
+      }
+
+      // 2. Replace headline or eyebrow text ("ubah tulisan ... menjadi '...'" / "ganti judul jadi ...")
+      const quoteMatch = raw.match(
+        /(?:menjadi|jadi|ke|=)\s*["“”'‘’]?\s*([^"“”'\n]+?)\s*["“”'‘’]?\s*[.!?]?$/i
+      );
+      if (quoteMatch && (mentionsHeadlineArea || mentionsEyebrow)) {
+        const newValue = quoteMatch[1].replace(/^["“”'‘’\s]+|["“”'‘’\s]+$/g, "").trim();
+        if (newValue.length > 0) {
+          if (mentionsEyebrow && !/(judul|hook|headline)/.test(lower)) {
+            applyHudPatch(
+              { enabled: true, showHeadline: true, eyebrow: newValue },
+              `Tag bab di atas klip Scene ${activeSceneIndex + 1} diubah menjadi "${newValue}".`,
+              `Scene ${activeSceneIndex + 1} Tag HUD → "${newValue}"`
+            );
+            return;
+          }
+          applyHudPatch(
+            { enabled: true, showHeadline: true, headline: newValue },
+            `Judul di atas klip Scene ${activeSceneIndex + 1} diubah menjadi "${newValue}". Lo juga bisa edit kapan saja lewat tombol Edit Judul & HUD tanpa pakai token AI.`,
+            `Scene ${activeSceneIndex + 1} Judul HUD → "${newValue}"`,
+            newValue
+          );
+          return;
+        }
+      }
+
+      // 3. Hide / Show entire HUD or Headline
+      if (wantsHide && (mentionsHudAll || mentionsHeadlineArea)) {
+        if (mentionsHudAll) {
+          applyHudPatch(
+            { enabled: false },
+            `Seluruh Motion HUD di atas klip Scene ${activeSceneIndex + 1} sudah dimatikan (klip kamera tampil bersih).`,
+            `Scene ${activeSceneIndex + 1} Motion HUD → Dimatikan`
+          );
+        } else {
+          applyHudPatch(
+            { showHeadline: false },
+            `Tulisan judul di atas klip Scene ${activeSceneIndex + 1} sudah disembunyikan.`,
+            `Scene ${activeSceneIndex + 1} Judul HUD → Disembunyikan`
+          );
+        }
+        return;
+      }
+      if (wantsShow && (mentionsHudAll || mentionsHeadlineArea)) {
+        applyHudPatch(
+          { enabled: true, showHeadline: true },
+          `Motion HUD dan judul pada Scene ${activeSceneIndex + 1} sudah ditampilkan kembali.`,
+          `Scene ${activeSceneIndex + 1} Motion HUD → Aktif`
+        );
+        return;
+      }
+    }
+
     // When running in Tauri desktop with BYOK configured, invoke real LLM Patching!
     if (isTauriRuntime() && activeByokOk) {
       setIsPatchingAi(true);
       try {
-        // v3.0 HyperFrames AI Director Live HTML/3D/GSAP Revision
-        if (isHyperframeProject(before) && before.hyperframe) {
+        // v3.0 HyperFrames AI Director Live HTML/3D/GSAP Revision (ONLY when focused on Motion scene or All scenes!)
+        if (isHyperframeProject(before) && before.hyperframe && !isFocusedOnFootage) {
           const hfRes = await aiPatchHyperframeVideo({
             projectTitle: before.meta.name,
             currentHtml: before.hyperframe.html,
@@ -1746,11 +1856,18 @@ export default function StudioView({
         const focusId = targetAllScenes ? null : (activeScene?.id ?? null);
         const res = await aiCopilotPatch(before, raw, focusId);
         const safePatched = normalizeProject(res.project, before);
+        const sameScriptAsBefore =
+          before.scenes.map((s) => s.text.trim()).join(" ") ===
+          safePatched.scenes.map((s) => s.text.trim()).join(" ");
         let patched: SynkcutProject = {
           ...safePatched,
+          hyperframe: safePatched.hyperframe ?? before.hyperframe ?? null,
           voiceover: {
             ...safePatched.voiceover,
-            words: rebuildWordsFromScenes(safePatched),
+            words:
+              sameScriptAsBefore && (before.voiceover?.words?.length ?? 0) > 0
+                ? before.voiceover.words
+                : rebuildWordsFromScenes(safePatched),
           },
         };
         // Auto-verify & auto-repair any newly authored `custom_code` OR `world3d` 3D Diorama so Studio NEVER goes blank!
@@ -3030,6 +3147,29 @@ export default function StudioView({
                     </span>
                   </span>
                 )}
+                {activeScene && activeScene.visualSource !== "motion" && activeScene.media?.path && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowManualDrawer(true);
+                      setManualTab("visual");
+                      window.setTimeout(() => {
+                        footageHudHeadlineInputRef.current?.focus();
+                        footageHudHeadlineInputRef.current?.select();
+                      }, 80);
+                    }}
+                    className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer shadow-sm"
+                    style={{
+                      backgroundColor: "var(--bg-panel)",
+                      border: "1px solid var(--accent)",
+                      color: "var(--accent)",
+                    }}
+                    title="Edit tulisan judul, tag, ticker, atau matikan Motion HUD di atas footage (gratis 0 token)"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>Edit Judul &amp; HUD</span>
+                  </button>
+                )}
               </div>
 
               <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
@@ -3696,6 +3836,180 @@ export default function StudioView({
                     </div>
                   ) : (
                     <div className="space-y-3">
+                      {/* Direct 0-Token Motion HUD Editor for Camera Footage Scenes */}
+                      {(() => {
+                        const bk = loadBrandKit();
+                        const resolvedHud = resolveFootageHudDisplay(
+                          activeScene,
+                          activeSceneIndex,
+                          project.meta?.name,
+                          bk.handle
+                        );
+                        const hudCfg = activeScene.footageHud ?? {};
+                        const patchHud = (
+                          patch: Partial<FootageHudConfig>,
+                          recordHistory = true,
+                          syncAiTitle?: string
+                        ) => {
+                          commitProjectChange(
+                            (prev) => ({
+                              ...prev,
+                              scenes: prev.scenes.map((s) =>
+                                s.id === activeScene.id
+                                  ? {
+                                      ...s,
+                                      footageHud: { ...(s.footageHud ?? {}), ...patch },
+                                      aiMotion:
+                                        syncAiTitle !== undefined && s.aiMotion
+                                          ? { ...s.aiMotion, title: syncAiTitle }
+                                          : s.aiMotion,
+                                    }
+                                  : s
+                              ),
+                            }),
+                            recordHistory
+                          );
+                        };
+                        const footageSceneCount = project.scenes.filter(
+                          (s) => s.visualSource !== "motion"
+                        ).length;
+                        return (
+                          <div
+                            className="space-y-2.5 rounded-lg p-3"
+                            style={{
+                              backgroundColor: "var(--bg-elevated)",
+                              border: "1px solid var(--border-subtle)",
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="text-xs font-bold">Teks &amp; Motion HUD Footage</div>
+                                <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                                  Edit langsung gratis (0 token AI) · sinkron saat export
+                                </div>
+                              </div>
+                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={resolvedHud.enabled}
+                                  onChange={(e) => patchHud({ enabled: e.target.checked })}
+                                />
+                                <span>{resolvedHud.enabled ? "Aktif" : "Mati"}</span>
+                              </label>
+                            </div>
+
+                            {resolvedHud.enabled && (
+                              <div className="space-y-2.5 pt-1">
+                                <label className="flex items-center justify-between text-xs cursor-pointer">
+                                  <span className="font-medium">Tampilkan Judul &amp; Tag Kiri Atas</span>
+                                  <input
+                                    type="checkbox"
+                                    checked={resolvedHud.showHeadline}
+                                    onChange={(e) => patchHud({ showHeadline: e.target.checked })}
+                                  />
+                                </label>
+
+                                {resolvedHud.showHeadline && (
+                                  <div className="space-y-2">
+                                    <div>
+                                      <label
+                                        className="mb-1 block text-[11px] font-semibold"
+                                        style={{ color: "var(--text-secondary)" }}
+                                      >
+                                        Judul Utama (Headline)
+                                      </label>
+                                      <input
+                                        ref={footageHudHeadlineInputRef}
+                                        type="text"
+                                        value={hudCfg.headline ?? ""}
+                                        onChange={(e) =>
+                                          patchHud({ headline: e.target.value }, false, e.target.value)
+                                        }
+                                        placeholder={resolvedHud.autoHeadline}
+                                        className="ui-input w-full rounded-md px-2.5 py-1.5 text-xs font-semibold"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label
+                                        className="mb-1 block text-[11px] font-semibold"
+                                        style={{ color: "var(--text-secondary)" }}
+                                      >
+                                        Tag Bab (Eyebrow)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={hudCfg.eyebrow ?? ""}
+                                        onChange={(e) =>
+                                          patchHud({ eyebrow: e.target.value }, false)
+                                        }
+                                        placeholder={resolvedHud.autoEyebrow}
+                                        className="ui-input w-full rounded-md px-2.5 py-1.5 text-xs"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div
+                                  className="space-y-2 border-t pt-2"
+                                  style={{ borderColor: "var(--border-subtle)" }}
+                                >
+                                  <label className="flex items-center justify-between text-xs cursor-pointer">
+                                    <span className="font-medium">Ticker Berjalan Bawah</span>
+                                    <input
+                                      type="checkbox"
+                                      checked={resolvedHud.showTicker}
+                                      onChange={(e) => patchHud({ showTicker: e.target.checked })}
+                                    />
+                                  </label>
+                                  {resolvedHud.showTicker && (
+                                    <input
+                                      type="text"
+                                      value={hudCfg.tickerText ?? ""}
+                                      onChange={(e) =>
+                                        patchHud({ tickerText: e.target.value }, false)
+                                      }
+                                      placeholder={resolvedHud.autoTickerText}
+                                      className="ui-input w-full rounded-md px-2.5 py-1.5 text-[11px]"
+                                    />
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {footageSceneCount > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextEnabled = resolvedHud.enabled;
+                                  const nextShowHead = resolvedHud.showHeadline;
+                                  const nextShowTicker = resolvedHud.showTicker;
+                                  commitProjectChange((prev) => ({
+                                    ...prev,
+                                    scenes: prev.scenes.map((s) =>
+                                      s.visualSource !== "motion"
+                                        ? {
+                                            ...s,
+                                            footageHud: {
+                                              ...(s.footageHud ?? {}),
+                                              enabled: nextEnabled,
+                                              showHeadline: nextShowHead,
+                                              showTicker: nextShowTicker,
+                                            },
+                                          }
+                                        : s
+                                    ),
+                                  }));
+                                  showToast("Setelan Motion HUD diterapkan ke semua klip kamera");
+                                }}
+                                className="ui-btn-secondary w-full rounded-md py-1.5 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Terapkan Setelan HUD ke Semua Footage
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       <button
                         type="button"
                         onClick={() => handlePickFootage("active")}
