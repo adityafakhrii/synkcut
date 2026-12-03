@@ -1715,6 +1715,76 @@ export default function StudioView({
       return;
     }
 
+    const applyWordReplacements = (
+      baseProj: SynkcutProject,
+      reps: Array<{ from: string; to: string }>
+    ): SynkcutProject => {
+      if (!reps.length) return baseProj;
+      const replaceAllText = (src: string): string => {
+        let out = src;
+        for (const r of reps) {
+          const escaped = r.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          out = out.replace(new RegExp(escaped, "gi"), r.to);
+        }
+        return out;
+      };
+      return {
+        ...baseProj,
+        hyperframe: baseProj.hyperframe
+          ? { ...baseProj.hyperframe, html: replaceAllText(baseProj.hyperframe.html) }
+          : baseProj.hyperframe,
+        voiceover: {
+          ...baseProj.voiceover,
+          words: (baseProj.voiceover?.words ?? []).map((w) => ({
+            ...w,
+            word: replaceAllText(w.word),
+          })),
+        },
+        scenes: baseProj.scenes.map((s) => ({
+          ...s,
+          text: replaceAllText(s.text),
+          aiMotion: s.aiMotion
+            ? {
+                ...s.aiMotion,
+                title: replaceAllText(s.aiMotion.title),
+                subtitle: s.aiMotion.subtitle ? replaceAllText(s.aiMotion.subtitle) : s.aiMotion.subtitle,
+                takeaway: s.aiMotion.takeaway ? replaceAllText(s.aiMotion.takeaway) : s.aiMotion.takeaway,
+              }
+            : s.aiMotion,
+          footageHud: s.footageHud
+            ? {
+                ...s.footageHud,
+                headline: s.footageHud.headline ? replaceAllText(s.footageHud.headline) : s.footageHud.headline,
+                eyebrow: s.footageHud.eyebrow ? replaceAllText(s.footageHud.eyebrow) : s.footageHud.eyebrow,
+                tickerText: s.footageHud.tickerText
+                  ? replaceAllText(s.footageHud.tickerText)
+                  : s.footageHud.tickerText,
+              }
+            : s.footageHud,
+        })),
+      };
+    };
+
+    // 0-Token Fast Local Global Capitalization / Spelling Fix (e.g. "PENULISAN CODEPOLITAN harus capslock semua")
+    const capsMatch = raw.match(
+      /(?:penulisan|tulisan|kata|teks|nama)\s+["“”']?([a-zA-Z0-9_-]{3,28})["“”']?\s+(?:harus|jadi|jadikan|ubah\s+ke|dibuat)?\s*(?:capslock|caps\s*lock|huruf\s+besar|huruf\s+kapital|uppercase|kapital)/i
+    );
+    if (capsMatch) {
+      const token = capsMatch[1].trim();
+      const upperToken = token.toUpperCase();
+      const updated = applyWordReplacements(before, [{ from: token, to: upperToken }]);
+      commitProjectChange(() => updated);
+      pushDirectorMessage(
+        "assistant",
+        `Seluruh penulisan "${token}" pada animasi, subtitle karaoke, naskah, dan judul klip sudah diubah menjadi "${upperToken}" (instan · 0 token AI).`,
+        {
+          changes: [`Ejaan seluruh proyek → ${upperToken}`],
+          snapshotBefore: before,
+        }
+      );
+      return;
+    }
+
     const isFocusedOnFootage =
       !targetAllScenes && Boolean(activeScene && activeScene.visualSource !== "motion");
 
@@ -1826,9 +1896,12 @@ export default function StudioView({
     if (isTauriRuntime() && activeByokOk) {
       setIsPatchingAi(true);
       try {
-        // v3.0 HyperFrames AI Director Live HTML/3D/GSAP Revision (ONLY when focused on Motion scene or All scenes!)
+        // v3.6 Vision-Aware Surgical HyperFrames AI Director Revision (ONLY when focused on Motion scene or All scenes!)
         if (isHyperframeProject(before) && before.hyperframe && !isFocusedOnFootage) {
           const totalDurSec = Math.max(4, getProjectDurationMs(before) / 1000);
+          const recentHistory = directorLog
+            .slice(-4)
+            .map((m) => `${m.role === "user" ? "User" : "AI"}: ${m.text}`);
           const hfRes = await aiPatchHyperframeVideo({
             projectTitle: before.meta.name,
             currentHtml: before.hyperframe.html,
@@ -1841,10 +1914,20 @@ export default function StudioView({
               !targetAllScenes && activeScene ? activeScene.endMs / 1000 : null,
             activeSceneText: !targetAllScenes && activeScene ? activeScene.text : null,
             totalDurationSec: totalDurSec,
+            previewHtml: buildPlayableHyperframeHtml(before, "./vendor/"),
+            playheadSec: currentTimeMs / 1000,
+            recentHistory,
           });
           let patchedHf: SynkcutProject = {
             ...before,
             version: "3.0",
+            globalStyle: {
+              ...before.globalStyle,
+              accentColor: hfRes.accentColor ?? before.globalStyle.accentColor,
+              bgm: hfRes.bgmPreset
+                ? { ...before.globalStyle.bgm, preset: hfRes.bgmPreset }
+                : before.globalStyle.bgm,
+            },
             hyperframe: {
               ...before.hyperframe,
               html: hfRes.html,
@@ -1854,6 +1937,9 @@ export default function StudioView({
               verified: false,
             },
           };
+          if (hfRes.wordReplacements?.length) {
+            patchedHf = applyWordReplacements(patchedHf, hfRes.wordReplacements);
+          }
           const verifiedHf = await verifyAndRepairProjectBeats(patchedHf);
           patchedHf = verifiedHf.project;
           const freshPoster = await captureHyperframePoster({
@@ -1864,11 +1950,26 @@ export default function StudioView({
             patchedHf = { ...patchedHf, meta: { ...patchedHf.meta, posterDataUrl: freshPoster } };
           }
           commitProjectChange(() => patchedHf);
+          const changeChips: string[] = [];
+          if (hfRes.patchMode === "surgical") {
+            changeChips.push(
+              targetAllScenes
+                ? "Bedah terarah diterapkan (bagian lain tetap utuh)"
+                : `Bedah terarah pada Scene ${activeSceneIndex + 1} (scene lain tetap utuh)`
+            );
+          } else if (hfRes.patchMode === "full") {
+            changeChips.push("Komposisi visual diperbarui");
+          }
+          if (hfRes.wordReplacements?.length) {
+            changeChips.push(
+              `Ejaan subtitle & naskah diperbarui (${hfRes.wordReplacements.map((r) => r.to).join(", ")})`
+            );
+          }
+          if (hfRes.bgmPreset) changeChips.push(`BGM → ${hfRes.bgmPreset}`);
+          if (hfRes.accentColor) changeChips.push(`Warna aksen → ${hfRes.accentColor}`);
+          if (changeChips.length === 0) changeChips.push("Komposisi diperbarui");
           pushDirectorMessage("assistant", `${hfRes.reply} (${hfRes.providerUsed})`, {
-            changes: [
-              "Komposisi HyperFrames (HTML + Three.js + GSAP + SVG) diperbarui",
-              ...(hfRes.lintFixes ?? []),
-            ],
+            changes: [...changeChips, ...(hfRes.lintFixes ?? [])],
             snapshotBefore: before,
           });
           return;
@@ -2296,6 +2397,8 @@ export default function StudioView({
           activeSceneEndSec: activeScene.endMs / 1000,
           activeSceneText: activeScene.text,
           totalDurationSec: totalDurSec,
+          previewHtml: buildPlayableHyperframeHtml(before, "./vendor/"),
+          playheadSec: (activeScene.startMs + activeScene.endMs) / 2000,
         });
         if (regenRunIdRef.current !== myRunId) return;
         let nextProj: SynkcutProject = {
@@ -2755,6 +2858,46 @@ export default function StudioView({
         },
       ];
     }
+    if (activeScene && activeScene.visualSource !== "motion" && activeScene.media?.path) {
+      return [
+        {
+          label: 'Ubah judul klip ini jadi "Mulai Dari Nol"',
+          prompt: 'Ubah tulisan judul atas menjadi "Mulai Dari Nol"',
+        },
+        {
+          label: "Matikan Motion HUD di klip kamera ini",
+          prompt: "Matikan motion HUD di scene ini biar klip bersih",
+        },
+        {
+          label: "Matikan ticker berjalan di bawah",
+          prompt: "Matikan ticker berjalan bawah di scene ini",
+        },
+        {
+          label: "Ganti musik BGM ke Lo-Fi santai",
+          prompt: "Ganti musik BGM ke lofi_education",
+        },
+      ];
+    }
+    if (isHyperframeProject(project)) {
+      return [
+        {
+          label: "Buat ilustrasi visual di scene ini lebih kaya & besar",
+          prompt: "Buat ilustrasi visual di scene ini jauh lebih kaya, besar, dan dinamis tanpa mengubah scene lain",
+        },
+        {
+          label: "Perbesar ukuran teks & kontras di scene ini",
+          prompt: "Perbesar ukuran teks judul dan tingkatkan kontras warna pada scene ini saja",
+        },
+        {
+          label: "Ubah nuansa warna ke tema terang bersih",
+          prompt: "Ubah palet warna video ke tema terang editorial yang kontras dan bersih",
+        },
+        {
+          label: "Ganti musik BGM ke Lo-Fi santai",
+          prompt: "Ganti musik BGM video ini ke lofi_education",
+        },
+      ];
+    }
     return [
       {
         label: "Ubah scene ini jadi grafik batang / chart",
@@ -2773,7 +2916,7 @@ export default function StudioView({
         prompt: "Bikin hook 3 detik pertama lebih nendang",
       },
     ];
-  }, [hasAnyFootage, hasAnyMotion]);
+  }, [hasAnyFootage, hasAnyMotion, activeScene, project]);
 
   return (
     <div

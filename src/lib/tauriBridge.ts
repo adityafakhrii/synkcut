@@ -1421,6 +1421,17 @@ export async function aiRepairHyperframeVideo(req: {
   );
 }
 
+export interface HyperframePatchResult {
+  html: string;
+  reply: string;
+  lintFixes: string[];
+  providerUsed: string;
+  wordReplacements: Array<{ from: string; to: string }>;
+  bgmPreset: string | null;
+  accentColor: string | null;
+  patchMode: string;
+}
+
 export async function aiPatchHyperframeVideo(req: {
   projectTitle: string;
   currentHtml: string;
@@ -1431,11 +1442,11 @@ export async function aiPatchHyperframeVideo(req: {
   activeSceneEndSec?: number | null;
   activeSceneText?: string | null;
   totalDurationSec?: number | null;
-}): Promise<{ html: string; reply: string; lintFixes: string[]; providerUsed: string }> {
-  return invoke<{ html: string; reply: string; lintFixes: string[]; providerUsed: string }>(
-    "ai_patch_hyperframe_video",
-    { req }
-  );
+  previewHtml?: string | null;
+  playheadSec?: number | null;
+  recentHistory?: string[];
+}): Promise<HyperframePatchResult> {
+  return invoke<HyperframePatchResult>("ai_patch_hyperframe_video", { req });
 }
 
 export async function captureHyperframePoster(params: {

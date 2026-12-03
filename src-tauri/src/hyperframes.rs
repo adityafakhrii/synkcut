@@ -305,6 +305,19 @@ pub struct PatchHyperframeRequest {
     pub active_scene_text: Option<String>,
     #[serde(default)]
     pub total_duration_sec: Option<f64>,
+    #[serde(default)]
+    pub preview_html: Option<String>,
+    #[serde(default)]
+    pub playhead_sec: Option<f64>,
+    #[serde(default)]
+    pub recent_history: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct WordReplacement {
+    pub from: String,
+    pub to: String,
 }
 
 fn detect_hyperframe_sdk_reference(html: &str) -> (&'static str, &'static str) {
@@ -333,6 +346,58 @@ pub struct PatchHyperframeResponse {
     pub reply: String,
     pub lint_fixes: Vec<String>,
     pub provider_used: String,
+    pub word_replacements: Vec<WordReplacement>,
+    pub bgm_preset: Option<String>,
+    pub accent_color: Option<String>,
+    pub patch_mode: String,
+}
+
+/// Applies surgical `{ find, replace }` edits cleanly to an existing HTML composition
+/// without touching unrelated acts or animations.
+fn apply_surgical_html_edits(original_html: &str, edits_val: &Value) -> (String, usize) {
+    let Some(arr) = edits_val.as_array() else {
+        return (original_html.to_string(), 0);
+    };
+    let mut out = original_html.to_string();
+    let mut applied = 0usize;
+    for item in arr {
+        let find = item["find"].as_str().unwrap_or("");
+        let replace = item["replace"].as_str().unwrap_or("");
+        if find.trim().is_empty() || find == replace {
+            continue;
+        }
+        if out.contains(find) {
+            out = out.replacen(find, replace, 1);
+            applied += 1;
+            continue;
+        }
+        // Fallback: CRLF / LF normalized match
+        let norm_out = out.replace("\r\n", "\n");
+        let norm_find = find.replace("\r\n", "\n");
+        if norm_out.contains(&norm_find) {
+            out = norm_out.replacen(&norm_find, &replace.replace("\r\n", "\n"), 1);
+            applied += 1;
+        }
+    }
+    (out, applied)
+}
+
+fn parse_word_replacements(val: &Value) -> Vec<WordReplacement> {
+    val["wordReplacements"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let from = item["from"].as_str()?.trim().to_string();
+                    let to = item["to"].as_str()?.trim().to_string();
+                    if from.is_empty() || to.is_empty() || from == to {
+                        return None;
+                    }
+                    Some(WordReplacement { from, to })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn clean_html_output(raw: &str) -> String {
@@ -1132,31 +1197,156 @@ pub async fn ai_patch_hyperframe_video(
         "Perubahan berlaku global sesuai permintaan user pada seluruh komposisi.".to_string()
     };
 
+    // Vision-Aware AI Director: capture 1 real screenshot at the user's current playhead so the AI SEES what the user sees!
+    let mut vision_frames: Vec<String> = Vec::new();
+    if let Some(ref preview_html) = req.preview_html {
+        if preview_html.trim().len() > 120 {
+            let sample_t = req
+                .playhead_sec
+                .or(req.active_scene_start_sec.map(|s| s + 0.6))
+                .unwrap_or(1.0)
+                .max(0.2);
+            if let Ok(frames) = crate::hyperframes_export::capture_hyperframe_keyframes_internal(
+                preview_html.clone(),
+                &[sample_t],
+            )
+            .await
+            {
+                vision_frames = frames;
+            }
+        }
+    }
+
+    let history_block = if req.recent_history.is_empty() {
+        String::new()
+    } else {
+        let joined = req
+            .recent_history
+            .iter()
+            .rev()
+            .take(4)
+            .rev()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("Riwayat chat terakhir (pahami konteks lanjutan user):\n{joined}\n\n")
+    };
+
+    let vision_note = if !vision_frames.is_empty() {
+        "Gambar terlampir adalah SCREENSHOT ASLI frame yang sedang dilihat user di layar Studio sekarang. Inspeksi visualnya dulu sebelum mengedit!\n"
+    } else {
+        ""
+    };
+
     let system_prompt = format!(
-        "Kamu adalah AI Director & Motion Designer untuk Synkcut v3.5 ({engine_label}).\n\
-        Terapkan permintaan revisi user secara presisi pada dokumen HTML saat ini.\n\
+        "Kamu adalah Principal Motion Director untuk Synkcut v3.6 ({engine_label}).\n\
+        Tugasmu menerapkan revisi user secara NYATA, BERANI, dan TERLIHAT JELAS di layar tanpa merusak bagian lain yang sudah bagus.\n\
         ATURAN WAJIB:\n\
-        1. PERTAHANKAN engine yang sama ({engine_label}) — JANGAN mengubah proyek 2D/Editorial menjadi Three.js atau sebaliknya kecuali user secara eksplisit meminta ganti gaya.\n\
-        2. PERTAHANKAN `const TRANSCRIPT = /*TRANSCRIPT*/null`, semua path `./vendor/`, kontrak `window.render(t)`, dan pastikan ZERO blank frame serta ZERO teks `undefined`.\n\
-        3. Jika instruksi berfokus pada 1 Scene/Babak saja, JAGA 100% kode babak lain tetap persis sama karakter-per-karakter!\n\
-        Balas HANYA JSON valid: {{\"reply\": \"Penjelasan singkat 1 kalimat Bahasa Indonesia tentang apa yang diubah\", \"html\": \"<!DOCTYPE html>...</html>\"}}\n\n\
+        1. PRIORITASKAN BEDAH TERARAH (`edits`): kembalikan array `edits: [{{\"find\": \"potongan kode PERSIS dari HTML saat ini\", \"replace\": \"kode baru yang jauh lebih bagus\"}}]` agar babak lain 100% UTUH tidak menyusut! Hanya kembalikan `html` utuh jika user memang meminta rombak total seluruh tema/layout.\n\
+        2. PERUBAHAN HARUS NYATA: JANGAN cuma ubah komentar atau 1 nilai kecil lalu mengaku selesai. Jika user minta ilustrasi lebih bagus/besar/kontras/berbeda, benar-benar rombak blok visual target (`drawBeatN` / `.act-N` / SVG / warna CSS) agar perubahan langsung terasa!\n\
+        3. PERTAHANKAN engine yang sama ({engine_label}), `/*TRANSCRIPT*/null`, path `./vendor/`, `window.render(t)`, ZERO blank frame, dan ZERO teks `undefined`.\n\
+        4. SINKRONISASI NON-HTML (WAJIB ISI JIKA DIMINTA USER):\n\
+           - Jika user minta ubah ejaan/kapitalisasi kata (mis. \"Codepolitan jadi CODEPOLITAN\"), WAJIB isi `wordReplacements: [{{\"from\": \"Codepolitan\", \"to\": \"CODEPOLITAN\"}}]` agar subtitle karaoke & naskah ikut berubah!\n\
+           - Jika user minta ganti musik BGM, isi `bgmPreset` (`upbeat_promo` | `lofi_education` | `cinematic_pulse` | `minimal_tech` | `warm_story` | `energetic_vlog` | `none`).\n\
+           - Jika user minta ganti warna aksen utama proyek, isi `accentColor` (`#RRGGBB`).\n\
+        Balas HANYA JSON valid persis format ini:\n\
+        {{\n\
+          \"reply\": \"Penjelasan jujur 1 kalimat Bahasa Indonesia tentang perubahan visual nyata yang dilakukan\",\n\
+          \"edits\": [{{\"find\": \"...persis dari HTML...\", \"replace\": \"...kode pengganti...\"}}],\n\
+          \"html\": \"\",\n\
+          \"wordReplacements\": [],\n\
+          \"bgmPreset\": null,\n\
+          \"accentColor\": null\n\
+        }}\n\n\
         {sdk_ref}"
     );
     let user_prompt = format!(
-        "Proyek: \"{}\"\n{focus_note}\nPermintaan User: \"{}\"\n\nHTML saat ini:\n{}\n\nKembalikan JSON `{{\"reply\": \"...\", \"html\": \"...\"}}`.",
+        "Proyek: \"{}\"\n{vision_note}{history_block}{focus_note}\nPermintaan User: \"{}\"\n\nHTML saat ini:\n{}\n\nKembalikan JSON dengan `edits` bedah terarah (atau `html` utuh bila rombak total) + metadata bila relevan!",
         req.project_title, req.instruction, req.current_html
     );
 
-    let (val, provider_used) = call_llm_json(&resolved, &system_prompt, &user_prompt, &[]).await?;
-    let raw_html = val["html"].as_str().unwrap_or("");
-    if raw_html.trim().len() < 200 {
-        return Err("AI Director mengembalikan HTML HyperFrames tidak lengkap.".to_string());
+    let (mut val, mut provider_used) =
+        call_llm_json(&resolved, &system_prompt, &user_prompt, &vision_frames).await?;
+
+    let resolve_patch = |v: &Value| -> (String, String, Vec<WordReplacement>, Option<String>, Option<String>) {
+        let word_reps = parse_word_replacements(v);
+        let bgm = v["bgmPreset"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let accent = v["accentColor"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| s.starts_with('#') && (s.len() == 4 || s.len() == 7))
+            .map(ToString::to_string);
+
+        let (surg_html, applied_count) = apply_surgical_html_edits(&req.current_html, &v["edits"]);
+        if applied_count > 0 && surg_html != req.current_html {
+            return (surg_html, "surgical".to_string(), word_reps, bgm, accent);
+        }
+        let full_raw = v["html"].as_str().unwrap_or("");
+        if full_raw.trim().len() >= 200 {
+            return (full_raw.to_string(), "full".to_string(), word_reps, bgm, accent);
+        }
+        (req.current_html.clone(), "metadata_only".to_string(), word_reps, bgm, accent)
+    };
+
+    let (mut next_html, mut patch_mode, mut word_replacements, mut bgm_preset, mut accent_color) =
+        resolve_patch(&val);
+
+    // Also apply any requested word replacements directly inside HTML text if HTML wasn't edited yet
+    for rep in &word_replacements {
+        if next_html.to_lowercase().contains(&rep.from.to_lowercase()) {
+            let mut rebuilt = String::with_capacity(next_html.len());
+            let lower_src = next_html.to_lowercase();
+            let lower_pat = rep.from.to_lowercase();
+            let mut cursor = 0usize;
+            while let Some(rel) = lower_src[cursor..].find(&lower_pat) {
+                let start = cursor + rel;
+                let end = start + rep.from.len();
+                if next_html.is_char_boundary(start) && next_html.is_char_boundary(end) {
+                    rebuilt.push_str(&next_html[cursor..start]);
+                    rebuilt.push_str(&rep.to);
+                    cursor = end;
+                } else {
+                    break;
+                }
+            }
+            rebuilt.push_str(&next_html[cursor..]);
+            next_html = rebuilt;
+        }
     }
-    let (html, lint_fixes) = lint_and_polish_hyperframe_html(raw_html);
+
+    // No-Op Detection: if neither HTML nor metadata actually changed, run 1 firm retry!
+    let nothing_changed = next_html.trim() == req.current_html.trim()
+        && word_replacements.is_empty()
+        && bgm_preset.is_none()
+        && accent_color.is_none();
+    if nothing_changed {
+        let retry_prompt = format!(
+            "{user_prompt}\n\nPERINGATAN: Percobaan sebelumnya tidak mengubah satu baris pun pada HTML (teks `find` tidak cocok atau kosong). \
+            Sekarang WAJIB lakukan perubahan visual yang NYATA sesuai permintaan user — berikan `edits` dengan potongan `find` yang 100% persis sama, ATAU kembalikan `html` lengkap yang sudah diubah secara nyata!"
+        );
+        if let Ok((retry_val, retry_prov)) =
+            call_llm_json(&resolved, &system_prompt, &retry_prompt, &vision_frames).await
+        {
+            val = retry_val;
+            provider_used = retry_prov;
+            let resolved_retry = resolve_patch(&val);
+            next_html = resolved_retry.0;
+            patch_mode = resolved_retry.1;
+            word_replacements = resolved_retry.2;
+            bgm_preset = resolved_retry.3;
+            accent_color = resolved_retry.4;
+        }
+    }
+
+    let (html, lint_fixes) = lint_and_polish_hyperframe_html(&next_html);
     let reply = val["reply"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or("Komposisi HyperFrames berhasil diperbarui sesuai arahanmu.")
+        .unwrap_or("Komposisi berhasil diperbarui sesuai arahanmu.")
         .trim()
         .to_string();
 
@@ -1165,6 +1355,10 @@ pub async fn ai_patch_hyperframe_video(
         reply,
         lint_fixes,
         provider_used,
+        word_replacements,
+        bgm_preset,
+        accent_color,
+        patch_mode,
     })
 }
 
@@ -1195,5 +1389,18 @@ window.render = (t) => { fetch('https://evil.test'); };
         assert!(!polished.contains("box-shadow: 0 0 18px #22D3EE"));
         assert!(!polished.contains("fetch("));
         assert!(fixes.len() >= 4);
+    }
+
+    #[test]
+    fn test_apply_surgical_html_edits_preserves_other_acts() {
+        let html = "<!DOCTYPE html><body><div class=\"act-0\">Keep Act 0</div><div class=\"act-1\">Old Act 1</div></body>";
+        let edits = json!([
+            { "find": "<div class=\"act-1\">Old Act 1</div>", "replace": "<div class=\"act-1\">New Rich SVG Act 1</div>" }
+        ]);
+        let (out, applied) = apply_surgical_html_edits(html, &edits);
+        assert_eq!(applied, 1);
+        assert!(out.contains("Keep Act 0"));
+        assert!(out.contains("New Rich SVG Act 1"));
+        assert!(!out.contains("Old Act 1"));
     }
 }
