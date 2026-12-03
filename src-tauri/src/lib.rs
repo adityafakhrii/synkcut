@@ -836,6 +836,30 @@ fn spawn_startup_temp_cleanup() {
     });
 }
 
+#[tauri::command]
+fn save_data_url_image(output_path: String, data_url: String) -> Result<String, String> {
+    let trimmed_path = output_path.trim();
+    if trimmed_path.is_empty() {
+        return Err("Lokasi penyimpanan file kosong.".to_string());
+    }
+    let raw_b64 = data_url
+        .split_once(',')
+        .map(|(_, b64)| b64)
+        .unwrap_or(data_url.as_str())
+        .trim();
+    let bytes = BASE64
+        .decode(raw_b64)
+        .map_err(|e| format!("Gagal memproses data gambar cover: {e}"))?;
+    if let Some(parent) = std::path::Path::new(trimmed_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    std::fs::write(trimmed_path, bytes)
+        .map_err(|e| format!("Gagal menyimpan file gambar ke {trimmed_path}: {e}"))?;
+    Ok(trimmed_path.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     spawn_startup_temp_cleanup();
@@ -853,6 +877,7 @@ pub fn run() {
             cleanup_export_temp,
             mux_export_mp4,
             export_remotion_project,
+            save_data_url_image,
             reveal_in_explorer,
             byok::get_byok_status,
             byok::save_byok_key,

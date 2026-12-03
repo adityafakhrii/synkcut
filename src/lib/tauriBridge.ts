@@ -126,6 +126,32 @@ export async function pickExportSavePath(defaultName: string): Promise<string | 
   return selected ?? null;
 }
 
+export async function saveCoverPngFile(
+  dataUrl: string,
+  defaultName: string
+): Promise<string | null> {
+  const safeFile = defaultName.endsWith(".png") ? defaultName : `${defaultName}.png`;
+  if (!isTauriRuntime()) {
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = safeFile;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return safeFile;
+  }
+  const selected = await save({
+    title: "Simpan Cover Thumbnail PNG",
+    defaultPath: safeFile,
+    filters: [{ name: "PNG Image", extensions: ["png"] }],
+  });
+  if (!selected) return null;
+  return invoke<string>("save_data_url_image", {
+    outputPath: selected,
+    dataUrl,
+  });
+}
+
 export interface FootageFrameSample {
   timestampMs: number;
   dataUrl: string;

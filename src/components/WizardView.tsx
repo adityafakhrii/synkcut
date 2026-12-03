@@ -539,7 +539,7 @@ export default function WizardView({
         setRecordSeconds((s) => s + 1);
       }, 1000);
     } catch {
-      setAudioError("Akses mikrofon ditolak atau tidak tersedia. Pastikan izin mic Windows aktif.");
+      setAudioError("Akses mikrofon ditolak atau tidak tersedia. Pastikan izin mikrofon sistem aktif.");
     }
   }
 
@@ -1573,7 +1573,7 @@ export default function WizardView({
                             >
                               <option value="gemini">Suara AI Gemini</option>
                               <option value="openai">Suara AI OpenAI</option>
-                              <option value="windows_offline">Suara Bawaan Windows (Gratis)</option>
+                              <option value="windows_offline">Suara Bawaan Sistem (Gratis)</option>
                             </select>
                           </div>
                           {ttsEngine !== "windows_offline" && (

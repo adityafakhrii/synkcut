@@ -113,6 +113,7 @@ import {
   pickRemotionExportFolder,
   probeMedia,
   resolveAutoRenderMedium,
+  saveCoverPngFile,
   revealInExplorer,
   saveProject,
   toAssetUrl,
@@ -1280,16 +1281,12 @@ export default function StudioView({
         showToast("Belum bisa mengambil gambar cover saat ini");
         return;
       }
-      const a = document.createElement("a");
-      a.href = dataUrl;
       const safeName = (project.meta.name || "synkcut")
         .replace(/[^a-zA-Z0-9_-]+/g, "_")
         .slice(0, 40);
-      a.download = `${safeName}_cover.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      showToast("Cover thumbnail berhasil diunduh");
+      const savedPath = await saveCoverPngFile(dataUrl, `${safeName}_cover.png`);
+      if (!savedPath) return;
+      showToast("Cover PNG berhasil disimpan");
     } catch {
       showToast("Gagal menyimpan cover thumbnail");
     } finally {
@@ -1440,6 +1437,9 @@ export default function StudioView({
         },
       };
       commitProjectChange(() => next);
+      showToast(
+        `Voiceover TTS selesai (${res.providerUsed}, ${(res.durationMs / 1000).toFixed(1)} dtk)`
+      );
       if (logToChat) {
         pushDirectorMessage(
           "assistant",
@@ -1451,11 +1451,10 @@ export default function StudioView({
         );
       }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Gagal membuat TTS: ${msg}`);
       if (logToChat) {
-        pushDirectorMessage(
-          "assistant",
-          `Gagal membuat TTS: ${err instanceof Error ? err.message : String(err)}`
-        );
+        pushDirectorMessage("assistant", `Gagal membuat TTS: ${msg}`);
       }
     } finally {
       setIsGeneratingTts(false);
@@ -2385,7 +2384,8 @@ export default function StudioView({
         ? `Rancang ulang visual Scene #${sceneIdx + 1} saja secara segar, kaya ilustrasi/grafik hidup, tanpa blank dan tanpa teks bertumpuk. Catatan user: "${note}". PERTAHANKAN 100% animasi scene/babak lainnya tanpa diubah!`
         : `Rancang ulang visual Scene #${sceneIdx + 1} saja secara segar, kaya ilustrasi SVG/komponen UI bergerak yang sesuai dengan narasi "${activeScene.text}", tanpa blank dan tanpa teks bertumpuk. PERTAHANKAN 100% animasi scene/babak lainnya tanpa diubah!`;
 
-      if (isHyperframeProject(before) && before.hyperframe && activeScene.visualSource === "motion") {
+      if (isHyperframeProject(before) && before.hyperframe) {
+        const wasFootage = activeScene.visualSource !== "motion";
         const totalDurSec = Math.max(4, getProjectDurationMs(before) / 1000);
         const hfRes = await aiPatchHyperframeVideo({
           projectTitle: before.meta.name || "Video Baru",
@@ -2403,6 +2403,11 @@ export default function StudioView({
         if (regenRunIdRef.current !== myRunId) return;
         let nextProj: SynkcutProject = {
           ...before,
+          scenes: wasFootage
+            ? before.scenes.map((s) =>
+                s.id === activeScene.id ? { ...s, visualSource: "motion" } : s
+              )
+            : before.scenes,
           hyperframe: {
             ...before.hyperframe,
             html: hfRes.html,
@@ -2421,7 +2426,9 @@ export default function StudioView({
         commitProjectChange(() => nextProj);
         pushDirectorMessage(
           "assistant",
-          `Scene ${sceneIdx + 1} sudah di-generate ulang tanpa mengubah scene lain. (${hfRes.providerUsed})`,
+          wasFootage
+            ? `Scene ${sceneIdx + 1} diubah ke AI Motion dan di-generate ulang tanpa mengubah scene lain. Klip kameramu tetap aman di Rak Media. (${hfRes.providerUsed})`
+            : `Scene ${sceneIdx + 1} sudah di-generate ulang tanpa mengubah scene lain. (${hfRes.providerUsed})`,
           {
             changes: [`Generate ulang khusus Scene ${sceneIdx + 1}`],
             snapshotBefore: before,
@@ -3200,6 +3207,9 @@ export default function StudioView({
             type="button"
             onClick={() => {
               setRegenError(null);
+              if (activeScene?.visualSource !== "motion") {
+                setRegenScope("all");
+              }
               setShowRegenModal(true);
             }}
             disabled={isRegeneratingAll}
@@ -4248,22 +4258,44 @@ export default function StudioView({
                       {/* Live Custom Mascot Switcher (works instantly on already-generated videos with 0 regenerate!) */}
                       {renderCustomMascotCard()}
 
-                      <AiMotionEditor
-                        spec={
-                          activeScene.aiMotion ??
-                          createDefaultAiMotion("flow_diagram", "carbon", activeScene.text)
-                        }
-                        sceneText={activeScene.text}
-                        onChange={updateActiveSceneAiMotion}
-                      />
-                      {project.scenes.filter((s) => s.visualSource === "motion").length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => applyAiMotionThemeToAll()}
-                          className="ui-btn-secondary flex w-full items-center justify-center rounded-md py-2 text-xs font-semibold cursor-pointer"
+                      {!isHyperframeProject(project) ? (
+                        <>
+                          <AiMotionEditor
+                            spec={
+                              activeScene.aiMotion ??
+                              createDefaultAiMotion("flow_diagram", "carbon", activeScene.text)
+                            }
+                            sceneText={activeScene.text}
+                            onChange={updateActiveSceneAiMotion}
+                          />
+                          {project.scenes.filter((s) => s.visualSource === "motion").length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => applyAiMotionThemeToAll()}
+                              className="ui-btn-secondary flex w-full items-center justify-center rounded-md py-2 text-xs font-semibold cursor-pointer"
+                            >
+                              Samakan Tema ke Semua AI Motion
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <div
+                          className="rounded-lg p-3 space-y-1.5 text-[11px] leading-relaxed"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            border: "1px solid var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
                         >
-                          Samakan Tema ke Semua AI Motion
-                        </button>
+                          <div className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                            Edit Visual Animasi Scene {activeSceneIndex + 1}
+                          </div>
+                          <p>
+                            Gunakan panel AI Director di kiri untuk ubah teks, warna, grafik, atau
+                            tata letak babak ini secara presisi, atau klik tombol Generate Ulang
+                            Scene {activeSceneIndex + 1} Saja di atas.
+                          </p>
+                        </div>
                       )}
                     </div>
                   ) : (
@@ -4994,78 +5026,91 @@ export default function StudioView({
                     )}
                   </div>
 
-                  {/* Caption Style & Accent Color */}
-                  <div className="space-y-2.5 border-t pt-3.5" style={{ borderColor: "var(--border-subtle)" }}>
-                    <label className="block text-xs font-semibold">Style Kinetic Caption</label>
-                    <select
-                      value={project.globalStyle.captionPreset}
-                      onChange={(e) =>
-                        commitProjectChange((prev) => ({
-                          ...prev,
-                          globalStyle: {
-                            ...prev.globalStyle,
-                            captionPreset: e.target.value as CaptionPreset,
-                          },
-                        }))
-                      }
-                      className="ui-input w-full rounded-md px-2.5 py-2 text-xs font-medium"
-                    >
-                      {CAPTION_PRESETS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label} — {p.sample}
-                        </option>
-                      ))}
-                    </select>
-
-                    <div>
-                      <div className="mb-1.5 text-xs font-semibold">Warna Sorotan Kata</div>
-                      <div className="flex items-center gap-2">
-                        {ACCENT_SWATCHES.map((hex) => {
-                          const active =
-                            project.globalStyle.accentColor.toUpperCase() === hex.toUpperCase();
-                          return (
-                            <button
-                              key={hex}
-                              type="button"
-                              onClick={() =>
-                                commitProjectChange((prev) => ({
-                                  ...prev,
-                                  globalStyle: { ...prev.globalStyle, accentColor: hex },
-                                }))
-                              }
-                              className="h-7 w-7 rounded-full cursor-pointer"
-                              style={{
-                                backgroundColor: hex,
-                                border: active
-                                  ? "2px solid var(--text-primary)"
-                                  : "1px solid var(--border-strong)",
-                              }}
-                              aria-label={`Pilih warna ${hex}`}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <label className="flex items-center justify-between pt-1 text-xs cursor-pointer">
-                      <span>Progress Bar Atas</span>
-                      <input
-                        type="checkbox"
-                        checked={project.globalStyle.showProgressBar}
+                  {/* Caption Style & Accent Color (Applies to Footage scenes in Hybrid, or all scenes in Legacy Canvas) */}
+                  {(!isHyperframeProject(project) || hasAnyFootage) && (
+                    <div className="space-y-2.5 border-t pt-3.5" style={{ borderColor: "var(--border-subtle)" }}>
+                      {isHyperframeProject(project) && (
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-bold">Gaya Subtitle Klip Kamera</div>
+                          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                            Berlaku pada scene Klip Kamera di preview dan hasil export
+                          </div>
+                        </div>
+                      )}
+                      <label className="block text-xs font-semibold">Style Kinetic Caption</label>
+                      <select
+                        value={project.globalStyle.captionPreset}
                         onChange={(e) =>
                           commitProjectChange((prev) => ({
                             ...prev,
                             globalStyle: {
                               ...prev.globalStyle,
-                              showProgressBar: e.target.checked,
+                              captionPreset: e.target.value as CaptionPreset,
                             },
                           }))
                         }
-                      />
-                    </label>
-                  </div>
+                        className="ui-input w-full rounded-md px-2.5 py-2 text-xs font-medium"
+                      >
+                        {CAPTION_PRESETS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label} — {p.sample}
+                          </option>
+                        ))}
+                      </select>
 
-                  {/* Motion, Transition & Overlay */}
+                      <div>
+                        <div className="mb-1.5 text-xs font-semibold">Warna Sorotan Kata</div>
+                        <div className="flex items-center gap-2">
+                          {ACCENT_SWATCHES.map((hex) => {
+                            const active =
+                              project.globalStyle.accentColor.toUpperCase() === hex.toUpperCase();
+                            return (
+                              <button
+                                key={hex}
+                                type="button"
+                                onClick={() =>
+                                  commitProjectChange((prev) => ({
+                                    ...prev,
+                                    globalStyle: { ...prev.globalStyle, accentColor: hex },
+                                  }))
+                                }
+                                className="h-7 w-7 rounded-full cursor-pointer"
+                                style={{
+                                  backgroundColor: hex,
+                                  border: active
+                                    ? "2px solid var(--text-primary)"
+                                    : "1px solid var(--border-strong)",
+                                }}
+                                aria-label={`Pilih warna ${hex}`}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {!isHyperframeProject(project) && (
+                        <label className="flex items-center justify-between pt-1 text-xs cursor-pointer">
+                          <span>Progress Bar Atas</span>
+                          <input
+                            type="checkbox"
+                            checked={project.globalStyle.showProgressBar}
+                            onChange={(e) =>
+                              commitProjectChange((prev) => ({
+                                ...prev,
+                                globalStyle: {
+                                  ...prev.globalStyle,
+                                  showProgressBar: e.target.checked,
+                                },
+                              }))
+                            }
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Motion, Transition & Overlay (Only visible for Legacy Canvas or active Footage scenes) */}
+                  {(!isHyperframeProject(project) || activeScene.visualSource !== "motion") && (
                   <div className="space-y-3 border-t pt-3.5" style={{ borderColor: "var(--border-subtle)" }}>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
@@ -5164,6 +5209,7 @@ export default function StudioView({
                       )}
                     </div>
                   </div>
+                  )}
                 </div>
               )}
 
@@ -5801,7 +5847,9 @@ export default function StudioView({
 
               <p className="leading-relaxed" style={{ color: "var(--text-secondary)" }}>
                 {regenScope === "single"
-                  ? `Hanya visual Scene ${activeSceneIndex + 1} yang dibuat ulang — animasi scene lain yang sudah bagus tetap utuh.`
+                  ? activeScene?.visualSource !== "motion"
+                    ? `Scene ${activeSceneIndex + 1} saat ini memakai Klip Kamera. Jika dilanjutkan, scene ini akan diubah menjadi animasi AI baru (klip kamera tetap aman di Rak Media) dan scene lain tetap utuh.`
+                    : `Hanya visual Scene ${activeSceneIndex + 1} yang dibuat ulang — animasi scene lain yang sudah bagus tetap utuh.`
                   : "Naskah, suara dubbing, dan klip kamera yang sudah ada tetap dipertahankan — hanya visual seluruh adegan yang dibuat ulang dari awal."}{" "}
                 Kamu tetap bisa tekan{" "}
                 <strong style={{ color: "var(--text-primary)" }}>Ctrl+Z</strong> untuk kembali ke versi sebelumnya.
