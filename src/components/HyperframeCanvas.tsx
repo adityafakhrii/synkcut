@@ -24,20 +24,43 @@ export default function HyperframeCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const readyRef = useRef(false);
+  const hasLoadedOnceRef = useRef(false);
   const timeRef = useRef(currentTimeMs);
   timeRef.current = currentTimeMs;
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const onRuntimeErrorRef = useRef(onRuntimeError);
+  onRuntimeErrorRef.current = onRuntimeError;
 
   const [scale, setScale] = useState(0.32);
   const [isLoading, setIsLoading] = useState(true);
   const [runtimeErr, setRuntimeErr] = useState<string | null>(null);
 
+  // Only rebuild & reload the iframe when fields that actually affect HyperFrames HTML change.
+  // Edits to Footage HUD, BGM volume, clip trim, or Safe Zone will NEVER flicker or reload the iframe.
+  const htmlDepsKey = [
+    project.hyperframe?.html ?? "",
+    String(project.meta.fps || 30),
+    project.globalStyle?.mascotMode ?? "",
+    project.globalStyle?.mascotDataUrl ?? "",
+    project.scenes
+      .map(
+        (s) =>
+          `${s.id}|${s.role}|${s.startMs}|${s.endMs}|${s.text}|${s.aiMotion?.title ?? ""}`
+      )
+      .join(";;"),
+    (project.voiceover?.words ?? [])
+      .map((w) => `${w.word}:${w.startMs}-${w.endMs}`)
+      .join(","),
+  ].join("###");
+
   const playableHtmlLocal = useMemo(
-    () => buildPlayableHyperframeHtml(project, "./vendor/"),
-    [project]
+    () => buildPlayableHyperframeHtml(projectRef.current, "./vendor/"),
+    [htmlDepsKey]
   );
   const playableHtmlOrigin = useMemo(
-    () => buildPlayableHyperframeHtml(project),
-    [project]
+    () => buildPlayableHyperframeHtml(projectRef.current),
+    [htmlDepsKey]
   );
 
   // Dynamically measure container height/width so the 1080x1920 stage fits pixel-perfectly
@@ -61,9 +84,11 @@ export default function HyperframeCanvas({
     const iframe = iframeRef.current;
     if (!iframe || !playableHtmlLocal) return;
     readyRef.current = false;
-    setIsLoading(true);
+    if (!hasLoadedOnceRef.current) {
+      setIsLoading(true);
+    }
     setRuntimeErr(null);
-    onRuntimeError?.(null);
+    onRuntimeErrorRef.current?.(null);
 
     let cancelled = false;
 
@@ -74,9 +99,10 @@ export default function HyperframeCanvas({
 
       if (data.type === "hf_ready") {
         readyRef.current = true;
+        hasLoadedOnceRef.current = true;
         setIsLoading(false);
         setRuntimeErr(null);
-        onRuntimeError?.(null);
+        onRuntimeErrorRef.current?.(null);
         iframe.contentWindow?.postMessage(
           { type: "hf_render", t: timeRef.current / 1000 },
           "*"
@@ -85,7 +111,7 @@ export default function HyperframeCanvas({
         const msg = data.message || "Error render HyperFrames";
         setIsLoading(false);
         setRuntimeErr(msg);
-        onRuntimeError?.(msg);
+        onRuntimeErrorRef.current?.(msg);
       }
     };
 
@@ -96,7 +122,7 @@ export default function HyperframeCanvas({
         setIsLoading(false);
         const msg = "Tampilan video belum siap dimuat. Coba buka ulang proyek ini.";
         setRuntimeErr(msg);
-        onRuntimeError?.(msg);
+        onRuntimeErrorRef.current?.(msg);
       }
     }, 9000);
 
@@ -120,7 +146,7 @@ export default function HyperframeCanvas({
       window.clearTimeout(timeoutId);
       window.removeEventListener("message", onMessage);
     };
-  }, [playableHtmlLocal, playableHtmlOrigin, onRuntimeError]);
+  }, [playableHtmlLocal, playableHtmlOrigin]);
 
   // Synchronous 60fps seek on every timeline scrub or animation frame via postMessage
   useEffect(() => {

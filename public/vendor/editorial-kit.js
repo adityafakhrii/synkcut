@@ -60,13 +60,27 @@ export function createEditorialStage(opts = {}) {
   let customMascotImg = null;
   let lastRenderTime = 0.5;
   if (brandCfg.mascotMode === 'custom' && typeof brandCfg.mascotDataUrl === 'string' && brandCfg.mascotDataUrl.length > 30) {
+    if (typeof window !== 'undefined') window.__SYNKCUT_ASSETS_READY__ = false;
     customMascotImg = new Image();
-    customMascotImg.onload = () => {
-      if (typeof window !== 'undefined' && typeof window.render === 'function') {
-        try { window.render(lastRenderTime); } catch (_) {}
+    const markMascotReady = () => {
+      if (typeof window !== 'undefined') {
+        window.__SYNKCUT_ASSETS_READY__ = true;
+        if (typeof window.render === 'function') {
+          try { window.render(lastRenderTime); } catch (_) {}
+        }
       }
     };
+    customMascotImg.onload = () => {
+      if (typeof customMascotImg.decode === 'function') {
+        customMascotImg.decode().catch(() => {}).finally(markMascotReady);
+      } else {
+        markMascotReady();
+      }
+    };
+    customMascotImg.onerror = markMascotReady;
     customMascotImg.src = brandCfg.mascotDataUrl;
+  } else if (typeof window !== 'undefined') {
+    window.__SYNKCUT_ASSETS_READY__ = true;
   }
 
   function drawBackground(mode, t) {

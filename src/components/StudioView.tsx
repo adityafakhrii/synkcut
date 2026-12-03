@@ -2918,6 +2918,151 @@ export default function StudioView({
     ];
   }, [hasAnyFootage, hasAnyMotion, activeScene, project]);
 
+  const renderCustomMascotCard = () => {
+    if (!isHyperframeProject(project)) return null;
+    const bk = loadBrandKit();
+    const activeMascotMode: MascotMode =
+      project.globalStyle.mascotMode ?? bk.mascotMode ?? "kodi";
+    const activeMascotImg =
+      project.globalStyle.mascotDataUrl !== undefined
+        ? project.globalStyle.mascotDataUrl
+        : bk.mascotDataUrl;
+    const setProjectMascot = (mode: MascotMode, imgUrl?: string | null) => {
+      const nextImg = imgUrl !== undefined ? imgUrl : activeMascotImg;
+      commitProjectChange((prev) => ({
+        ...prev,
+        globalStyle: {
+          ...prev.globalStyle,
+          mascotMode: mode,
+          mascotDataUrl: nextImg,
+        },
+      }));
+      const freshBk = loadBrandKit();
+      saveBrandKit({
+        ...freshBk,
+        mascotMode: mode,
+        mascotDataUrl: nextImg ?? freshBk.mascotDataUrl,
+      });
+    };
+    return (
+      <div
+        className="space-y-2 rounded-lg p-3"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          border: "1px solid var(--border-subtle)",
+        }}
+      >
+        <div>
+          <div className="text-xs font-bold">Maskot Animasi (Ganti Langsung)</div>
+          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            Berlaku langsung pada semua scene animasi video ini tanpa generate ulang
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {(
+            [
+              { id: "kodi", label: "Kodi" },
+              { id: "custom", label: "Custom PNG" },
+              { id: "none", label: "Matikan" },
+            ] as Array<{ id: MascotMode; label: string }>
+          ).map((opt) => {
+            const active = activeMascotMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setProjectMascot(opt.id)}
+                className="rounded-md py-1.5 text-[11px] font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: active ? "var(--accent-soft)" : "var(--bg-panel)",
+                  border: active
+                    ? "1px solid var(--accent)"
+                    : "1px solid var(--border-subtle)",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        {activeMascotImg ? (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <img
+                src={activeMascotImg}
+                alt="Maskot custom"
+                className="h-9 w-9 shrink-0 rounded object-contain p-0.5"
+                style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
+              />
+              <label
+                className="truncate text-[11px] font-semibold underline cursor-pointer"
+                style={{ color: "var(--accent)" }}
+              >
+                Ganti Gambar Maskot
+                <input
+                  type="file"
+                  accept="image/png,image/webp,image/svg+xml"
+                  className="hidden"
+                  onChange={async (ev) => {
+                    const f = ev.target.files?.[0];
+                    if (!f) return;
+                    try {
+                      const url = await readMascotFileAsDataUrl(f, 512);
+                      setProjectMascot("custom", url);
+                      showToast("Maskot custom terpasang langsung di video");
+                    } catch {
+                      showToast("Gagal membaca file gambar maskot");
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setProjectMascot("kodi", null);
+                showToast("Kembali ke maskot bawaan Kodi");
+              }}
+              className="text-[11px] underline cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Hapus
+            </button>
+          </div>
+        ) : (
+          <label
+            className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border-dashed py-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              border: "1px dashed var(--border-strong)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Upload Maskot PNG (mis. Coding Junior)
+            <input
+              type="file"
+              accept="image/png,image/webp,image/svg+xml"
+              className="hidden"
+              onChange={async (ev) => {
+                const f = ev.target.files?.[0];
+                if (!f) return;
+                try {
+                  const url = await readMascotFileAsDataUrl(f, 512);
+                  setProjectMascot("custom", url);
+                  showToast("Maskot custom terpasang langsung di video");
+                } catch {
+                  showToast("Gagal membaca file gambar maskot");
+                }
+              }}
+            />
+          </label>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       className="flex h-screen flex-col overflow-hidden"
@@ -4101,158 +4246,7 @@ export default function StudioView({
                       </button>
 
                       {/* Live Custom Mascot Switcher (works instantly on already-generated videos with 0 regenerate!) */}
-                      {isHyperframeProject(project) &&
-                        (() => {
-                          const bk = loadBrandKit();
-                          const activeMascotMode: MascotMode =
-                            project.globalStyle.mascotMode ?? bk.mascotMode ?? "kodi";
-                          const activeMascotImg =
-                            project.globalStyle.mascotDataUrl !== undefined
-                              ? project.globalStyle.mascotDataUrl
-                              : bk.mascotDataUrl;
-                          const setProjectMascot = (
-                            mode: MascotMode,
-                            imgUrl?: string | null
-                          ) => {
-                            const nextImg = imgUrl !== undefined ? imgUrl : activeMascotImg;
-                            commitProjectChange((prev) => ({
-                              ...prev,
-                              globalStyle: {
-                                ...prev.globalStyle,
-                                mascotMode: mode,
-                                mascotDataUrl: nextImg,
-                              },
-                            }));
-                            // Also save to Brand Kit so future videos remember this mascot automatically
-                            const freshBk = loadBrandKit();
-                            saveBrandKit({
-                              ...freshBk,
-                              mascotMode: mode,
-                              mascotDataUrl: nextImg ?? freshBk.mascotDataUrl,
-                            });
-                          };
-                          return (
-                            <div
-                              className="space-y-2 rounded-lg p-3"
-                              style={{
-                                backgroundColor: "var(--bg-elevated)",
-                                border: "1px solid var(--border-subtle)",
-                              }}
-                            >
-                              <div>
-                                <div className="text-xs font-bold">Maskot Animasi (Ganti Langsung)</div>
-                                <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                                  Berlaku langsung pada video ini tanpa generate ulang
-                                </div>
-                              </div>
-                              <div className="grid grid-cols-3 gap-1">
-                                {(
-                                  [
-                                    { id: "kodi", label: "Kodi" },
-                                    { id: "custom", label: "Custom PNG" },
-                                    { id: "none", label: "Matikan" },
-                                  ] as Array<{ id: MascotMode; label: string }>
-                                ).map((opt) => {
-                                  const active = activeMascotMode === opt.id;
-                                  return (
-                                    <button
-                                      key={opt.id}
-                                      type="button"
-                                      onClick={() => setProjectMascot(opt.id)}
-                                      className="rounded-md py-1.5 text-[11px] font-semibold cursor-pointer"
-                                      style={{
-                                        backgroundColor: active
-                                          ? "var(--accent-soft)"
-                                          : "var(--bg-panel)",
-                                        border: active
-                                          ? "1px solid var(--accent)"
-                                          : "1px solid var(--border-subtle)",
-                                        color: active
-                                          ? "var(--accent)"
-                                          : "var(--text-secondary)",
-                                      }}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              {activeMascotImg ? (
-                                <div className="flex items-center justify-between gap-2 pt-0.5">
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <img
-                                      src={activeMascotImg}
-                                      alt="Maskot custom"
-                                      className="h-9 w-9 shrink-0 rounded object-contain p-0.5"
-                                      style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
-                                    />
-                                    <label
-                                      className="truncate text-[11px] font-semibold underline cursor-pointer"
-                                      style={{ color: "var(--accent)" }}
-                                    >
-                                      Ganti Gambar Maskot
-                                      <input
-                                        type="file"
-                                        accept="image/png,image/webp,image/svg+xml"
-                                        className="hidden"
-                                        onChange={async (ev) => {
-                                          const f = ev.target.files?.[0];
-                                          if (!f) return;
-                                          try {
-                                            const url = await readMascotFileAsDataUrl(f, 512);
-                                            setProjectMascot("custom", url);
-                                            showToast("Maskot custom terpasang langsung di video");
-                                          } catch {
-                                            showToast("Gagal membaca file gambar maskot");
-                                          }
-                                        }}
-                                      />
-                                    </label>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setProjectMascot("kodi", null);
-                                      showToast("Kembali ke maskot bawaan Kodi");
-                                    }}
-                                    className="text-[11px] underline cursor-pointer"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    Hapus
-                                  </button>
-                                </div>
-                              ) : (
-                                <label
-                                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border-dashed py-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-hover)]"
-                                  style={{
-                                    backgroundColor: "var(--bg-panel)",
-                                    border: "1px dashed var(--border-strong)",
-                                    color: "var(--text-secondary)",
-                                  }}
-                                >
-                                  <Upload className="h-3.5 w-3.5" />
-                                  Upload Maskot PNG (mis. Coding Junior)
-                                  <input
-                                    type="file"
-                                    accept="image/png,image/webp,image/svg+xml"
-                                    className="hidden"
-                                    onChange={async (ev) => {
-                                      const f = ev.target.files?.[0];
-                                      if (!f) return;
-                                      try {
-                                        const url = await readMascotFileAsDataUrl(f, 512);
-                                        setProjectMascot("custom", url);
-                                        showToast("Maskot custom terpasang langsung di video");
-                                      } catch {
-                                        showToast("Gagal membaca file gambar maskot");
-                                      }
-                                    }}
-                                  />
-                                </label>
-                              )}
-                            </div>
-                          );
-                        })()}
+                      {renderCustomMascotCard()}
 
                       <AiMotionEditor
                         spec={
@@ -4896,6 +4890,9 @@ export default function StudioView({
                       className="ui-input w-full resize-none rounded-md p-2.5 text-xs leading-relaxed"
                     />
                   </div>
+
+                  {/* Live Custom Mascot Switcher (accessible from any scene, including Hybrid Scene 1 Footage) */}
+                  {renderCustomMascotCard()}
 
                   {/* Custom Design Direction inside Studio */}
                   <div className="space-y-2 border-t pt-3.5" style={{ borderColor: "var(--border-subtle)" }}>

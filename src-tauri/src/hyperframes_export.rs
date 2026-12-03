@@ -554,14 +554,14 @@ impl CdpSession {
         sess.send_cmd("Page.navigate", json!({ "url": target_url }))
             .await?;
 
-        // Wait until `window.render` is defined AND fonts have settled (up to 8s)
+        // Wait until `window.render` is defined, fonts have settled, AND custom mascot/images finish decoding (up to 8s)
         let mut render_ready = false;
         for step in 0..65 {
             let check = sess
                 .send_cmd(
                     "Runtime.evaluate",
                     json!({
-                        "expression": "typeof window.render === 'function' ? (document.fonts && document.fonts.status === 'loaded' ? 2 : 1) : 0",
+                        "expression": "typeof window.render === 'function' ? ((document.fonts && document.fonts.status === 'loaded') && window.__SYNKCUT_ASSETS_READY__ !== false && Array.from(document.images || []).every(function(i){ return i.complete; }) ? 2 : 1) : 0",
                         "returnByValue": true
                     }),
                 )
@@ -745,6 +745,11 @@ fn write_segment_ass_subtitles(
         .map(|h| hex_to_ass_bgr(h, "&H009DE538"))
         .unwrap_or_else(|| "&H009DE538".to_string());
 
+    #[cfg(target_os = "macos")]
+    let (sans_font, mono_font) = ("Helvetica Neue", "Menlo");
+    #[cfg(not(target_os = "macos"))]
+    let (sans_font, mono_font) = ("Segoe UI", "Consolas");
+
     let mut lines = vec![
         "[Script Info]".to_string(),
         "ScriptType: v4.00+".to_string(),
@@ -754,19 +759,19 @@ fn write_segment_ass_subtitles(
         "[V4+ Styles]".to_string(),
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding".to_string(),
         format!(
-            "Style: Default,Segoe UI,{font_size},&H00FFFFFF,{accent_ass},&H00141413,&H96000000,-1,0,0,0,100,100,0,0,1,4,2,2,72,72,{margin_v},1"
+            "Style: Default,{sans_font},{font_size},&H00FFFFFF,{accent_ass},&H00141413,&H96000000,-1,0,0,0,100,100,0,0,1,4,2,2,72,72,{margin_v},1"
         ),
         format!(
-            "Style: HudEyebrow,Consolas,{eyebrow_size},&H00121418,{accent_ass},{accent_ass},{accent_ass},-1,0,0,0,100,100,1.5,0,3,8,0,7,0,0,0,1"
+            "Style: HudEyebrow,{mono_font},{eyebrow_size},&H00121418,{accent_ass},{accent_ass},{accent_ass},-1,0,0,0,100,100,1.5,0,3,8,0,7,0,0,0,1"
         ),
         format!(
-            "Style: HudHeadline,Segoe UI,{head_size},&H00FFFFFF,{accent_ass},&H20101216,&H20101216,-1,0,0,0,100,100,0,0,3,14,0,7,0,0,0,1"
+            "Style: HudHeadline,{sans_font},{head_size},&H00FFFFFF,{accent_ass},&H20101216,&H20101216,-1,0,0,0,100,100,0,0,3,14,0,7,0,0,0,1"
         ),
         format!(
-            "Style: HudHandle,Consolas,{handle_size},&H80F1F5F9,{accent_ass},&H00000000,&H00000000,-1,0,0,0,100,100,1.2,0,1,1,0,9,0,0,0,1"
+            "Style: HudHandle,{mono_font},{handle_size},&H80F1F5F9,{accent_ass},&H00000000,&H00000000,-1,0,0,0,100,100,1.2,0,1,1,0,9,0,0,0,1"
         ),
         format!(
-            "Style: HudTicker,Consolas,{ticker_size},&H20F1F5F9,{accent_ass},&H380B0E14,&H380B0E14,-1,0,0,0,100,100,1.2,0,3,10,0,4,0,0,0,1"
+            "Style: HudTicker,{mono_font},{ticker_size},&H20F1F5F9,{accent_ass},&H380B0E14,&H380B0E14,-1,0,0,0,100,100,1.2,0,3,10,0,4,0,0,0,1"
         ),
         "".to_string(),
         "[Events]".to_string(),
