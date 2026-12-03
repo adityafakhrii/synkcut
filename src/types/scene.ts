@@ -491,6 +491,9 @@ export interface SynkcutProject {
     captionPreset: CaptionPreset;
     accentColor: string;
     showProgressBar: boolean;
+    /** Optional per-project mascot override (works live on already-generated videos!) */
+    mascotMode?: "kodi" | "custom" | "none";
+    mascotDataUrl?: string | null;
     customDesign?: CustomDesignDirection | null;
     bgm: {
       preset: string;

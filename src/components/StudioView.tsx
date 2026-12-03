@@ -123,7 +123,12 @@ import {
   type SidecarStatus,
   type StyleReferenceResult,
 } from "../lib/tauriBridge";
-import { loadBrandKit } from "../lib/brandKit";
+import {
+  loadBrandKit,
+  readMascotFileAsDataUrl,
+  saveBrandKit,
+  type MascotMode,
+} from "../lib/brandKit";
 import AiMotionEditor from "./AiMotionEditor";
 import AudioWaveformBar from "./AudioWaveformBar";
 import DesignReferencePanel from "./DesignReferencePanel";
@@ -248,8 +253,9 @@ export default function StudioView({
   const [showManualDrawer, setShowManualDrawer] = useState(initialManualOpen);
   const [manualTab, setManualTab] = useState<ManualDrawerTab>(initialManualTab);
 
-  // 1-Click Regenerate All Video Modal State (keeps voiceover, script & footage!)
+  // 1-Click Regenerate Modal State (supports Single Scene OR Full Video while keeping voiceover & footage!)
   const [showRegenModal, setShowRegenModal] = useState(false);
+  const [regenScope, setRegenScope] = useState<"single" | "all">("single");
   const [regenMedium, setRegenMedium] = useState<
     "auto" | "interactive_editorial" | "hyperframe" | "3d_diorama" | "2d_freeform"
   >("auto");
@@ -642,6 +648,13 @@ export default function StudioView({
       null
     );
   }, [project.scenes, currentTimeMs]);
+
+  // Keep selected scene synced with the playhead so top badge, Atur Manual, and AI Director always match what's on screen!
+  useEffect(() => {
+    if (currentPlayScene?.id && currentPlayScene.id !== selectedSceneId) {
+      setSelectedSceneId(currentPlayScene.id);
+    }
+  }, [currentPlayScene?.id]);
 
   const activeMediaPath =
     currentPlayScene?.visualSource === "motion"
@@ -1815,11 +1828,19 @@ export default function StudioView({
       try {
         // v3.0 HyperFrames AI Director Live HTML/3D/GSAP Revision (ONLY when focused on Motion scene or All scenes!)
         if (isHyperframeProject(before) && before.hyperframe && !isFocusedOnFootage) {
+          const totalDurSec = Math.max(4, getProjectDurationMs(before) / 1000);
           const hfRes = await aiPatchHyperframeVideo({
             projectTitle: before.meta.name,
             currentHtml: before.hyperframe.html,
             instruction: raw,
             activeSceneIndex: targetAllScenes ? null : activeSceneIndex,
+            sceneCount: before.scenes.length,
+            activeSceneStartSec:
+              !targetAllScenes && activeScene ? activeScene.startMs / 1000 : null,
+            activeSceneEndSec:
+              !targetAllScenes && activeScene ? activeScene.endMs / 1000 : null,
+            activeSceneText: !targetAllScenes && activeScene ? activeScene.text : null,
+            totalDurationSec: totalDurSec,
           });
           let patchedHf: SynkcutProject = {
             ...before,
@@ -2242,6 +2263,112 @@ export default function StudioView({
   }
 
   /* ---------------- 1-Click Regenerate All Video (Keep Voiceover, Script & Clips) ---------------- */
+
+  async function handleRegenerateSingleScene() {
+    if (isRegeneratingAll || !activeScene) return;
+    if (!isTauriRuntime() || !activeByokOk) {
+      setRegenError("Atur API Key AI di Pengaturan terlebih dulu untuk generate ulang scene.");
+      return;
+    }
+    const myRunId = ++regenRunIdRef.current;
+    const before = project;
+    const sceneIdx = activeSceneIndex;
+    setIsPlaying(false);
+    setIsRegeneratingAll(true);
+    setRegenError(null);
+    setRegenStatusText(`Membangun ulang visual Scene ${sceneIdx + 1} (scene lain tetap aman)...`);
+
+    try {
+      const note = regenNote.trim();
+      const rebuildInstruction = note
+        ? `Rancang ulang visual Scene #${sceneIdx + 1} saja secara segar, kaya ilustrasi/grafik hidup, tanpa blank dan tanpa teks bertumpuk. Catatan user: "${note}". PERTAHANKAN 100% animasi scene/babak lainnya tanpa diubah!`
+        : `Rancang ulang visual Scene #${sceneIdx + 1} saja secara segar, kaya ilustrasi SVG/komponen UI bergerak yang sesuai dengan narasi "${activeScene.text}", tanpa blank dan tanpa teks bertumpuk. PERTAHANKAN 100% animasi scene/babak lainnya tanpa diubah!`;
+
+      if (isHyperframeProject(before) && before.hyperframe && activeScene.visualSource === "motion") {
+        const totalDurSec = Math.max(4, getProjectDurationMs(before) / 1000);
+        const hfRes = await aiPatchHyperframeVideo({
+          projectTitle: before.meta.name || "Video Baru",
+          currentHtml: before.hyperframe.html,
+          instruction: rebuildInstruction,
+          activeSceneIndex: sceneIdx,
+          sceneCount: before.scenes.length,
+          activeSceneStartSec: activeScene.startMs / 1000,
+          activeSceneEndSec: activeScene.endMs / 1000,
+          activeSceneText: activeScene.text,
+          totalDurationSec: totalDurSec,
+        });
+        if (regenRunIdRef.current !== myRunId) return;
+        let nextProj: SynkcutProject = {
+          ...before,
+          hyperframe: {
+            ...before.hyperframe,
+            html: hfRes.html,
+            lintFixes: Array.from(
+              new Set([...(before.hyperframe.lintFixes ?? []), ...(hfRes.lintFixes ?? [])])
+            ),
+            verified: false,
+          },
+        };
+        setRegenStatusText("Memverifikasi hasil visual 5-frame...");
+        const verified = await verifyAndRepairProjectBeats(nextProj, (msg) => {
+          if (regenRunIdRef.current === myRunId) setRegenStatusText(msg);
+        });
+        if (regenRunIdRef.current !== myRunId) return;
+        nextProj = verified.project;
+        commitProjectChange(() => nextProj);
+        pushDirectorMessage(
+          "assistant",
+          `Scene ${sceneIdx + 1} sudah di-generate ulang tanpa mengubah scene lain. (${hfRes.providerUsed})`,
+          {
+            changes: [`Generate ulang khusus Scene ${sceneIdx + 1}`],
+            snapshotBefore: before,
+          }
+        );
+      } else {
+        const res = await aiCopilotPatch(before, rebuildInstruction, activeScene.id);
+        if (regenRunIdRef.current !== myRunId) return;
+        const safePatched = normalizeProject(res.project, before);
+        let nextProj: SynkcutProject = {
+          ...safePatched,
+          hyperframe: safePatched.hyperframe ?? before.hyperframe ?? null,
+          voiceover: {
+            ...safePatched.voiceover,
+            words:
+              (before.voiceover?.words?.length ?? 0) > 0
+                ? before.voiceover.words
+                : rebuildWordsFromScenes(safePatched),
+          },
+        };
+        const verified = await verifyAndRepairProjectBeats(nextProj, (msg) => {
+          if (regenRunIdRef.current === myRunId) setRegenStatusText(msg);
+        });
+        if (regenRunIdRef.current !== myRunId) return;
+        nextProj = verified.project;
+        commitProjectChange(() => nextProj);
+        pushDirectorMessage(
+          "assistant",
+          `Scene ${sceneIdx + 1} sudah di-generate ulang tanpa mengubah scene lain. (${res.providerUsed})`,
+          {
+            changes: [`Generate ulang khusus Scene ${sceneIdx + 1}`],
+            snapshotBefore: before,
+          }
+        );
+      }
+
+      setShowRegenModal(false);
+      setRegenNote("");
+      showToast(`Scene ${sceneIdx + 1} berhasil di-generate ulang`);
+    } catch (err) {
+      if (regenRunIdRef.current !== myRunId) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      setRegenError(msg || "Gagal generate ulang scene ini.");
+    } finally {
+      if (regenRunIdRef.current === myRunId) {
+        setIsRegeneratingAll(false);
+        setRegenStatusText("");
+      }
+    }
+  }
 
   async function handleRegenerateAllVideo() {
     if (isRegeneratingAll) return;
@@ -3816,6 +3943,174 @@ export default function StudioView({
 
                   {activeScene.visualSource === "motion" ? (
                     <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegenScope("single");
+                          setRegenError(null);
+                          setShowRegenModal(true);
+                        }}
+                        className="ui-btn-primary flex w-full items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold cursor-pointer"
+                        title="Regenerasi hanya animasi babak ini tanpa mengubah scene lain yang sudah bagus"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Generate Ulang Scene {activeSceneIndex + 1} Saja
+                      </button>
+
+                      {/* Live Custom Mascot Switcher (works instantly on already-generated videos with 0 regenerate!) */}
+                      {isHyperframeProject(project) &&
+                        (() => {
+                          const bk = loadBrandKit();
+                          const activeMascotMode: MascotMode =
+                            project.globalStyle.mascotMode ?? bk.mascotMode ?? "kodi";
+                          const activeMascotImg =
+                            project.globalStyle.mascotDataUrl !== undefined
+                              ? project.globalStyle.mascotDataUrl
+                              : bk.mascotDataUrl;
+                          const setProjectMascot = (
+                            mode: MascotMode,
+                            imgUrl?: string | null
+                          ) => {
+                            const nextImg = imgUrl !== undefined ? imgUrl : activeMascotImg;
+                            commitProjectChange((prev) => ({
+                              ...prev,
+                              globalStyle: {
+                                ...prev.globalStyle,
+                                mascotMode: mode,
+                                mascotDataUrl: nextImg,
+                              },
+                            }));
+                            // Also save to Brand Kit so future videos remember this mascot automatically
+                            const freshBk = loadBrandKit();
+                            saveBrandKit({
+                              ...freshBk,
+                              mascotMode: mode,
+                              mascotDataUrl: nextImg ?? freshBk.mascotDataUrl,
+                            });
+                          };
+                          return (
+                            <div
+                              className="space-y-2 rounded-lg p-3"
+                              style={{
+                                backgroundColor: "var(--bg-elevated)",
+                                border: "1px solid var(--border-subtle)",
+                              }}
+                            >
+                              <div>
+                                <div className="text-xs font-bold">Maskot Animasi (Ganti Langsung)</div>
+                                <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                                  Berlaku langsung pada video ini tanpa generate ulang
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-3 gap-1">
+                                {(
+                                  [
+                                    { id: "kodi", label: "Kodi" },
+                                    { id: "custom", label: "Custom PNG" },
+                                    { id: "none", label: "Matikan" },
+                                  ] as Array<{ id: MascotMode; label: string }>
+                                ).map((opt) => {
+                                  const active = activeMascotMode === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => setProjectMascot(opt.id)}
+                                      className="rounded-md py-1.5 text-[11px] font-semibold cursor-pointer"
+                                      style={{
+                                        backgroundColor: active
+                                          ? "var(--accent-soft)"
+                                          : "var(--bg-panel)",
+                                        border: active
+                                          ? "1px solid var(--accent)"
+                                          : "1px solid var(--border-subtle)",
+                                        color: active
+                                          ? "var(--accent)"
+                                          : "var(--text-secondary)",
+                                      }}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {activeMascotImg ? (
+                                <div className="flex items-center justify-between gap-2 pt-0.5">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <img
+                                      src={activeMascotImg}
+                                      alt="Maskot custom"
+                                      className="h-9 w-9 shrink-0 rounded object-contain p-0.5"
+                                      style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
+                                    />
+                                    <label
+                                      className="truncate text-[11px] font-semibold underline cursor-pointer"
+                                      style={{ color: "var(--accent)" }}
+                                    >
+                                      Ganti Gambar Maskot
+                                      <input
+                                        type="file"
+                                        accept="image/png,image/webp,image/svg+xml"
+                                        className="hidden"
+                                        onChange={async (ev) => {
+                                          const f = ev.target.files?.[0];
+                                          if (!f) return;
+                                          try {
+                                            const url = await readMascotFileAsDataUrl(f, 512);
+                                            setProjectMascot("custom", url);
+                                            showToast("Maskot custom terpasang langsung di video");
+                                          } catch {
+                                            showToast("Gagal membaca file gambar maskot");
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setProjectMascot("kodi", null);
+                                      showToast("Kembali ke maskot bawaan Kodi");
+                                    }}
+                                    className="text-[11px] underline cursor-pointer"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    Hapus
+                                  </button>
+                                </div>
+                              ) : (
+                                <label
+                                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border-dashed py-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-hover)]"
+                                  style={{
+                                    backgroundColor: "var(--bg-panel)",
+                                    border: "1px dashed var(--border-strong)",
+                                    color: "var(--text-secondary)",
+                                  }}
+                                >
+                                  <Upload className="h-3.5 w-3.5" />
+                                  Upload Maskot PNG (mis. Coding Junior)
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/webp,image/svg+xml"
+                                    className="hidden"
+                                    onChange={async (ev) => {
+                                      const f = ev.target.files?.[0];
+                                      if (!f) return;
+                                      try {
+                                        const url = await readMascotFileAsDataUrl(f, 512);
+                                        setProjectMascot("custom", url);
+                                        showToast("Maskot custom terpasang langsung di video");
+                                      } catch {
+                                        showToast("Gagal membaca file gambar maskot");
+                                      }
+                                    }}
+                                  />
+                                </label>
+                              )}
+                            </div>
+                          );
+                        })()}
+
                       <AiMotionEditor
                         spec={
                           activeScene.aiMotion ??
@@ -5308,7 +5603,9 @@ export default function StudioView({
             >
               <div className="flex items-center gap-2 text-sm font-bold">
                 <RefreshCw className="h-4 w-4" style={{ color: "var(--accent)" }} />
-                Generate Ulang Seluruh Video
+                {regenScope === "single"
+                  ? `Generate Ulang Scene ${activeSceneIndex + 1} Saja`
+                  : "Generate Ulang Seluruh Video"}
               </div>
               <button
                 type="button"
@@ -5321,26 +5618,72 @@ export default function StudioView({
             </div>
 
             <div className="space-y-3.5 p-4 text-xs">
+              <div
+                className="grid grid-cols-2 gap-1 rounded-lg p-1"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={isRegeneratingAll}
+                  onClick={() => setRegenScope("single")}
+                  className="rounded-md py-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: regenScope === "single" ? "var(--bg-panel)" : "transparent",
+                    color: regenScope === "single" ? "var(--accent)" : "var(--text-secondary)",
+                    border:
+                      regenScope === "single"
+                        ? "1px solid var(--accent)"
+                        : "1px solid transparent",
+                  }}
+                >
+                  Hanya Scene {activeSceneIndex + 1}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRegeneratingAll}
+                  onClick={() => setRegenScope("all")}
+                  className="rounded-md py-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: regenScope === "all" ? "var(--bg-panel)" : "transparent",
+                    color: regenScope === "all" ? "var(--text-primary)" : "var(--text-secondary)",
+                    border:
+                      regenScope === "all"
+                        ? "1px solid var(--border-strong)"
+                        : "1px solid transparent",
+                  }}
+                >
+                  Seluruh Video ({project.scenes.length} Scene)
+                </button>
+              </div>
+
               <p className="leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                Naskah, suara dubbing, dan klip kamera yang sudah ada tetap dipertahankan — hanya visual seluruh adegan yang dibuat ulang dari awal. Kamu tetap bisa tekan{" "}
+                {regenScope === "single"
+                  ? `Hanya visual Scene ${activeSceneIndex + 1} yang dibuat ulang — animasi scene lain yang sudah bagus tetap utuh.`
+                  : "Naskah, suara dubbing, dan klip kamera yang sudah ada tetap dipertahankan — hanya visual seluruh adegan yang dibuat ulang dari awal."}{" "}
+                Kamu tetap bisa tekan{" "}
                 <strong style={{ color: "var(--text-primary)" }}>Ctrl+Z</strong> untuk kembali ke versi sebelumnya.
               </p>
 
-              <div className="space-y-1.5">
-                <label className="block font-semibold">Pendekatan Visual</label>
-                <select
-                  value={regenMedium}
-                  disabled={isRegeneratingAll}
-                  onChange={(e) => setRegenMedium(e.target.value as typeof regenMedium)}
-                  className="ui-input w-full rounded-md px-2.5 py-2 text-xs"
-                >
-                  <option value="auto">Otomatis (Ikuti Referensi &amp; Naskah)</option>
-                  <option value="interactive_editorial">Editorial Interaktif (Kartu UI + Maskot)</option>
-                  <option value="hyperframe">Sinematik 3D + Teks Editorial</option>
-                  <option value="3d_diorama">Animasi 3D</option>
-                  <option value="2d_freeform">Animasi 2D Kustom</option>
-                </select>
-              </div>
+              {regenScope === "all" && (
+                <div className="space-y-1.5">
+                  <label className="block font-semibold">Pendekatan Visual</label>
+                  <select
+                    value={regenMedium}
+                    disabled={isRegeneratingAll}
+                    onChange={(e) => setRegenMedium(e.target.value as typeof regenMedium)}
+                    className="ui-input w-full rounded-md px-2.5 py-2 text-xs"
+                  >
+                    <option value="auto">Otomatis (Ikuti Referensi &amp; Naskah)</option>
+                    <option value="interactive_editorial">Editorial Interaktif (Kartu UI + Maskot)</option>
+                    <option value="hyperframe">Sinematik 3D + Teks Editorial</option>
+                    <option value="3d_diorama">Animasi 3D</option>
+                    <option value="2d_freeform">Animasi 2D Kustom</option>
+                  </select>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="block font-semibold">Catatan Perubahan (Opsional)</label>
@@ -5349,7 +5692,11 @@ export default function StudioView({
                   disabled={isRegeneratingAll}
                   value={regenNote}
                   onChange={(e) => setRegenNote(e.target.value)}
-                  placeholder="Contoh: buat lebih minimalis, tema terang bersih, hindari kotak menumpuk..."
+                  placeholder={
+                    regenScope === "single"
+                      ? "Contoh: ubah jadi ilustrasi anak belajar coding, hilangkan layar kosong, warna lebih kontras..."
+                      : "Contoh: buat lebih minimalis, tema terang bersih, hindari kotak menumpuk..."
+                  }
                   className="ui-input w-full resize-none rounded-md p-2.5 text-xs leading-relaxed"
                 />
               </div>
@@ -5401,7 +5748,9 @@ export default function StudioView({
                 <button
                   type="button"
                   disabled={isRegeneratingAll}
-                  onClick={handleRegenerateAllVideo}
+                  onClick={() =>
+                    regenScope === "single" ? handleRegenerateSingleScene() : handleRegenerateAllVideo()
+                  }
                   className="ui-btn-primary inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
                 >
                   {isRegeneratingAll ? (
@@ -5409,7 +5758,11 @@ export default function StudioView({
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                  {isRegeneratingAll ? "Sedang Generate..." : "Generate Ulang Sekarang"}
+                  {isRegeneratingAll
+                    ? "Sedang Generate..."
+                    : regenScope === "single"
+                      ? `Generate Ulang Scene ${activeSceneIndex + 1}`
+                      : "Generate Ulang Seluruh Video"}
                 </button>
               </div>
             </div>

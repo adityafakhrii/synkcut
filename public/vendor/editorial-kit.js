@@ -55,6 +55,20 @@ export function createEditorialStage(opts = {}) {
   const elMetaRight = opts.elMetaRight || document.getElementById('metaRight');
   const elCaption = opts.elCaption || document.getElementById('kineticCaption');
 
+  // Live Custom Brand Mascot support (works immediately on new & already-generated videos!)
+  const brandCfg = (typeof window !== 'undefined' && window.__SYNKCUT_BRAND__) || {};
+  let customMascotImg = null;
+  let lastRenderTime = 0.5;
+  if (brandCfg.mascotMode === 'custom' && typeof brandCfg.mascotDataUrl === 'string' && brandCfg.mascotDataUrl.length > 30) {
+    customMascotImg = new Image();
+    customMascotImg.onload = () => {
+      if (typeof window !== 'undefined' && typeof window.render === 'function') {
+        try { window.render(lastRenderTime); } catch (_) {}
+      }
+    };
+    customMascotImg.src = brandCfg.mascotDataUrl;
+  }
+
   function drawBackground(mode, t) {
     const bg = mode === 'dark' ? T.charcoal : mode === 'orange' ? T.vermilion : T.stone;
     ctx.fillStyle = bg;
@@ -352,10 +366,63 @@ export function createEditorialStage(opts = {}) {
   }
 
   function drawKodiMascot(pose, t, mode, lookTarget = { x: 480, y: 850 }, thinkText = 'kok bisa ya?') {
+    // Allow user to hide mascot or swap in their own transparent PNG/WebP brand mascot live!
+    if (brandCfg.mascotMode === 'none') return;
+
     const hover = Math.sin(t * 3.4) * 11;
     const tilt = Math.sin(t * 2.1) * 0.028 + (pose === 'shocked' ? 0.05 : 0);
     const bx = 815;
     const by = 1690 + hover;
+
+    if (brandCfg.mascotMode === 'custom' && customMascotImg && customMascotImg.naturalWidth > 0) {
+      const lookTilt = clamp((lookTarget.x - bx) / 900, -0.08, 0.08);
+      const breathe = 1 + Math.sin(t * 4.2) * 0.022;
+      const maxW = 340;
+      const maxH = 340;
+      const ratio = Math.min(maxW / customMascotImg.naturalWidth, maxH / customMascotImg.naturalHeight);
+      const dw = customMascotImg.naturalWidth * ratio;
+      const dh = customMascotImg.naturalHeight * ratio;
+
+      // Ground shadow under custom mascot
+      ctx.save();
+      const shadowScale = 1 - hover * 0.012;
+      ctx.fillStyle = mode === 'dark' ? 'rgba(0,0,0,0.48)' : 'rgba(20,20,19,0.18)';
+      ctx.beginPath();
+      ctx.ellipse(bx, 1882, (dw * 0.36) * shadowScale, 18 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Animated custom brand mascot (floating bob, subtle breathe & tilt toward cursor)
+      ctx.save();
+      ctx.translate(bx, by + 18);
+      ctx.rotate(tilt + lookTilt);
+      ctx.scale(breathe, 2 - breathe);
+      ctx.shadowColor = mode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(20,20,19,0.22)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 10;
+      ctx.drawImage(customMascotImg, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+
+      // Keep think bubble support for custom mascot on 'think' pose!
+      if (pose === 'think' && thinkText) {
+        ctx.save();
+        drawCard(bx - 210, by - dh * 0.5 - 66, 210, 56, {
+          r: 18,
+          fill: T.cardWhite,
+          stroke: T.ink,
+          lw: 3.5,
+          shadow: true,
+        });
+        drawLabel(String(thinkText).slice(0, 18), bx - 105, by - dh * 0.5 - 38, {
+          size: 20,
+          weight: 800,
+          color: T.ink,
+          align: 'center',
+        });
+        ctx.restore();
+      }
+      return;
+    }
 
     const gx = clamp((lookTarget.x - bx) / 450, -1, 1) * 10;
     const gy = clamp((lookTarget.y - by) / 700, -1, 1) * 7;
@@ -662,6 +729,7 @@ export function createEditorialStage(opts = {}) {
 
     window.render = function (t) {
       const clampedT = clamp(Number(t) || 0, 0, totalSec);
+      lastRenderTime = clampedT;
       if (elMetaBarFill) elMetaBarFill.style.width = `${(clampedT / totalSec) * 100}%`;
 
       let cIdx = chapterWindows.length - 1;

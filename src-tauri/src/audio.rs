@@ -538,11 +538,11 @@ async fn generate_tts_single_engine(
                     .to_string()
             })?;
 
-            let tone_prompt = match tone {
-                "profesional" => "Bacakan secara profesional, jelas, dan meyakinkan dalam Bahasa Indonesia:",
-                "persuasif" => "Bacakan secara energik, persuasif seperti iklan video pendek dalam Bahasa Indonesia:",
-                "lucu" => "Bacakan secara ekspresif, santai, dan menghibur dalam Bahasa Indonesia:",
-                _ => "Bacakan secara santai, natural seperti kreator konten Indonesia:",
+            let style_annotation = match tone {
+                "profesional" => "professional, clear, confident Indonesian presenter",
+                "persuasif" => "energetic, persuasive short-form Indonesian creator",
+                "lucu" => "expressive, warm, playful Indonesian storyteller",
+                _ => "natural, conversational Indonesian content creator",
             };
 
             let selected_voice = if voice_name.trim().is_empty() {
@@ -551,40 +551,35 @@ async fn generate_tts_single_engine(
                 voice_name.trim()
             };
 
-            let payload = json!({
-                "contents": [{
-                    "role": "user",
-                    "parts": [{ "text": format!("{tone_prompt}\n{trimmed}") }]
-                }],
-                "generationConfig": {
-                    "responseModalities": ["AUDIO"],
-                    "speechConfig": {
-                        "voiceConfig": {
-                            "prebuiltVoiceConfig": {
-                                "voiceName": selected_voice
-                            }
-                        }
-                    }
-                }
-            });
-
-            let tts_models = [
-                "gemini-2.5-flash-preview-tts",
-                "gemini-3.8-flash-lite-tts",
-                "gemini-3.8-flash-tts",
-                "gemini-3.1-flash-tts-preview",
-            ];
-            let mut b64_audio: Option<String> = None;
+            // 1. Primary path: Official Gemini 3.8 TTS Interactions API with structured `speech_metadata`
+            //    so style instructions are NEVER spoken aloud as part of the voiceover!
+            let interactions_models = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
+            let mut wav_bytes_opt: Option<Vec<u8>> = None;
             let mut last_err = String::from("Gemini TTS gagal.");
 
-            for tts_model in tts_models {
-                let url = format!(
-                    "https://generativelanguage.googleapis.com/v1beta/models/{tts_model}:generateContent"
-                );
+            for tts_model in interactions_models {
+                let inter_payload = json!({
+                    "model": tts_model,
+                    "input": [{
+                        "type": "user_input",
+                        "content": [{
+                            "type": "text",
+                            "text": trimmed,
+                            "annotations": [{
+                                "type": "speech_metadata",
+                                "style": style_annotation
+                            }]
+                        }]
+                    }],
+                    "response_format": { "type": "audio" },
+                    "generation_config": {
+                        "speech_config": [{ "voice": selected_voice }]
+                    }
+                });
                 let res = match client
-                    .post(url)
+                    .post("https://generativelanguage.googleapis.com/v1beta/interactions")
                     .header("x-goog-api-key", &key)
-                    .json(&payload)
+                    .json(&inter_payload)
                     .send()
                     .await
                 {
@@ -594,34 +589,131 @@ async fn generate_tts_single_engine(
                         continue;
                     }
                 };
-
                 if res.status().is_success() {
-                    let data: serde_json::Value = crate::ai::decode_llm_http_body(res).await?;
-                    if let Some(b64) = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"].as_str() {
-                        b64_audio = Some(b64.to_string());
-                        break;
+                    if let Ok(data) = crate::ai::decode_llm_http_body(res).await {
+                        let b64_opt = data["outputs"]
+                            .as_array()
+                            .and_then(|arr| {
+                                arr.iter().rev().find_map(|item| {
+                                    if item["type"].as_str() == Some("audio") {
+                                        item["data"].as_str()
+                                    } else {
+                                        None
+                                    }
+                                })
+                            })
+                            .or_else(|| {
+                                data["steps"].as_array().and_then(|steps| {
+                                    steps.iter().rev().find_map(|st| {
+                                        st["content"].as_array().and_then(|c| {
+                                            c.iter().rev().find_map(|part| {
+                                                if part["type"].as_str() == Some("audio") {
+                                                    part["data"].as_str()
+                                                } else {
+                                                    None
+                                                }
+                                            })
+                                        })
+                                    })
+                                })
+                            });
+                        if let Some(b64) = b64_opt {
+                            if let Ok(raw_bytes) = BASE64.decode(b64) {
+                                if raw_bytes.len() > 44 {
+                                    wav_bytes_opt = Some(if raw_bytes.starts_with(b"RIFF") {
+                                        raw_bytes
+                                    } else {
+                                        pcm24k_to_wav(&raw_bytes)
+                                    });
+                                    break;
+                                }
+                            }
+                        }
                     }
                     last_err = format!("Gemini TTS ({tts_model}) tidak mengembalikan data audio.");
                     continue;
                 }
-
                 let status = res.status().as_u16();
                 let err_body = res.text().await.unwrap_or_default();
                 last_err = format!(
-                    "Gemini TTS gagal (HTTP {status}). Detail: {}",
+                    "Gemini TTS ({tts_model}) gagal (HTTP {status}). Detail: {}",
                     err_body.chars().take(180).collect::<String>()
                 );
-                if !matches!(status, 404 | 503 | 429 | 400) {
-                    return Err(last_err);
+            }
+
+            // 2. Fallback path: Classic generateContent TTS with PURE verbatim script text ONLY
+            //    (NEVER prepend Indonesian prompt text that could be spoken aloud!)
+            if wav_bytes_opt.is_none() {
+                let payload = json!({
+                    "contents": [{
+                        "role": "user",
+                        "parts": [{ "text": trimmed }]
+                    }],
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "speechConfig": {
+                            "voiceConfig": {
+                                "prebuiltVoiceConfig": {
+                                    "voiceName": selected_voice
+                                }
+                            }
+                        }
+                    }
+                });
+
+                let tts_models = [
+                    "gemini-2.5-flash-preview-tts",
+                    "gemini-3.1-flash-tts-preview",
+                ];
+
+                for tts_model in tts_models {
+                    let url = format!(
+                        "https://generativelanguage.googleapis.com/v1beta/models/{tts_model}:generateContent"
+                    );
+                    let res = match client
+                        .post(url)
+                        .header("x-goog-api-key", &key)
+                        .json(&payload)
+                        .send()
+                        .await
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            last_err = format!("Gagal menghubungi Gemini TTS API: {}", e.without_url());
+                            continue;
+                        }
+                    };
+
+                    if res.status().is_success() {
+                        let data: serde_json::Value = crate::ai::decode_llm_http_body(res).await?;
+                        if let Some(b64) = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"].as_str() {
+                            let raw_bytes = BASE64
+                                .decode(b64)
+                                .map_err(|e| format!("Gagal decode audio PCM dari Gemini: {e}"))?;
+                            wav_bytes_opt = Some(if raw_bytes.starts_with(b"RIFF") {
+                                raw_bytes
+                            } else {
+                                pcm24k_to_wav(&raw_bytes)
+                            });
+                            break;
+                        }
+                        last_err = format!("Gemini TTS ({tts_model}) tidak mengembalikan data audio.");
+                        continue;
+                    }
+
+                    let status = res.status().as_u16();
+                    let err_body = res.text().await.unwrap_or_default();
+                    last_err = format!(
+                        "Gemini TTS gagal (HTTP {status}). Detail: {}",
+                        err_body.chars().take(180).collect::<String>()
+                    );
+                    if !matches!(status, 404 | 503 | 429 | 400) {
+                        return Err(last_err);
+                    }
                 }
             }
 
-            let b64 = b64_audio.ok_or(last_err)?;
-
-            let pcm_bytes = BASE64
-                .decode(&b64)
-                .map_err(|e| format!("Gagal decode audio PCM dari Gemini: {e}"))?;
-            let wav_bytes = pcm24k_to_wav(&pcm_bytes);
+            let wav_bytes = wav_bytes_opt.ok_or(last_err)?;
 
             let out_file = cache_dir.join(format!("tts_gemini_{stamp}.wav"));
             tokio::fs::write(&out_file, &wav_bytes)

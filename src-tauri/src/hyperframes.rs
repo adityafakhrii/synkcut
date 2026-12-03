@@ -181,8 +181,23 @@ function updateSubtitles(time) {
 ```
 CRITICAL ANTI-UNDEFINED RULE: NEVER render `undefined`, `null`, or `NaN` anywhere on screen! Always use the `updateSubtitles(time)` pattern above reading `w.word` (NOT `w.text` alone) and `w.start` / `w.end`!
 
-NON-NEGOTIABLE ANTI-OVERLAP CSS ARCHITECTURE (1080x1920):
-- Wrap every Act in `.act` (`position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 36px; padding: 108px 72px 300px 72px; opacity: 0; visibility: hidden;`).
+NON-NEGOTIABLE ANTI-BLANK & ANTI-OVERLAP CSS ARCHITECTURE (1080x1920):
+- Wrap every Act in `.act` (`position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 36px; padding: 108px 72px 300px 72px;`).
+- CRITICAL ZERO-BLANK LAW: NEVER rely on GSAP timeline opacity tweens to switch `.act` visibility (that causes blank frames during seeks!). Instead, ALWAYS compute contiguous `ACT_RANGES` covering `0..TOTAL_SEC` with ZERO gaps and call `setActiveAct(time)` inside `window.render(time)` so **EXACTLY ONE `.act` is ALWAYS `opacity: 1; visibility: visible;` at EVERY millisecond `0..TOTAL_SEC`**!
+```js
+const ACT_ELS = Array.from(document.querySelectorAll('.act'));
+function setActiveAct(time) {
+  if (!ACT_ELS.length) return 0;
+  const idx = Math.min(ACT_ELS.length - 1, Math.max(0, Math.floor((time / Math.max(0.1, TOTAL_SEC)) * ACT_ELS.length)));
+  ACT_ELS.forEach((el, i) => {
+    const active = i === idx;
+    el.style.opacity = active ? '1' : '0';
+    el.style.visibility = active ? 'visible' : 'hidden';
+  });
+  return idx;
+}
+```
+- Use GSAP `masterTl` ONLY to animate the children INSIDE each `.act` (with `fromTo` — NEVER bare `gsap.from()` which breaks deterministic seeking!), ensuring child elements settle at `opacity: 1` within the first `0.6s` of each Act and STAY `opacity: 1` for the entire duration of that Act!
 - Why `padding-bottom: 300px`? Because `bottom: 84px..276px` is strictly reserved for the live synced Karaoke Subtitle Zone so NOTHING in any Act can EVER collide with subtitles!
 - Inside each `.act`, use 3 non-overlapping Flex children:
   1. `.act-header` (`flex-shrink: 0`): Subtle chapter index (`20px` mono) + crisp hairline rule + bold `h1` (`58px–72px`, `line-height: 1.06`, `overflow-wrap: break-word`) + optional short deck (`26px–30px`).
@@ -205,7 +220,7 @@ ZERO AI SLOP RULES:
 DETERMINISTIC SEEK CONTRACT (MANDATORY):
 - Build one `const masterTl = gsap.timeline({ paused: true });` covering `0..TOTAL_SEC`.
 - Expose `window.__timelines = { main: masterTl };`
-- Define `window.render = function(t) { const time = Math.max(0, Math.min(TOTAL_SEC, Number(t) || 0)); masterTl.time(time, false); updateSubtitles(time); updateTopRail(time); };`
+- Define `window.render = function(t) { const time = Math.max(0, Math.min(TOTAL_SEC, Number(t) || 0)); setActiveAct(time); masterTl.time(time, false); updateSubtitles(time); updateTopRail(time); };`
 - Call `window.render(0.5);` once at the end of `<script>`.
 - NEVER use `requestAnimationFrame`, `setInterval`, `setTimeout`, `fetch`, `XMLHttpRequest`, or `localStorage`."#;
 
@@ -280,6 +295,35 @@ pub struct PatchHyperframeRequest {
     pub instruction: String,
     #[serde(default)]
     pub active_scene_index: Option<usize>,
+    #[serde(default)]
+    pub scene_count: Option<usize>,
+    #[serde(default)]
+    pub active_scene_start_sec: Option<f64>,
+    #[serde(default)]
+    pub active_scene_end_sec: Option<f64>,
+    #[serde(default)]
+    pub active_scene_text: Option<String>,
+    #[serde(default)]
+    pub total_duration_sec: Option<f64>,
+}
+
+fn detect_hyperframe_sdk_reference(html: &str) -> (&'static str, &'static str) {
+    if html.contains("editorial-kit.js") || html.contains("mountEditorialRender") {
+        (
+            "Editorial Interaktif (./vendor/editorial-kit.js dengan 5 babak drawBeat0..drawBeat4)",
+            INTERACTIVE_EDITORIAL_SDK_REFERENCE,
+        )
+    } else if html.contains("s3-kit.js") || html.contains("three.module.js") {
+        (
+            "Sinematik 3D (./vendor/s3-kit.js + Three.js + GSAP 3)",
+            HYPERFRAMES_S3_SDK_REFERENCE,
+        )
+    } else {
+        (
+            "HyperFrames 2D (HTML5 + CSS Flex/Grid + Inline SVG + ./vendor/gsap.min.js tanpa Three.js)",
+            HYPERFRAMES_2D_SDK_REFERENCE,
+        )
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -764,8 +808,8 @@ pub async fn ai_generate_hyperframe_video(
                 format!(
                     "Kamu adalah Principal 2D Motion Visual Critic di Synkcut v3.5.\n\
                     Inspeksi 3 screenshot ASLI hasil render HTML5 + CSS Flex/Grid + SVG + GSAP 2D di awal, tengah, dan akhir video.\n\
-                    AUDIT KETAT 6 HAL WAJIB:\n\
-                    0. ZERO UNDEFINED / NAN: Jika ada tulisan `undefined`, `null`, `NaN`, atau `[object Object]` di layar (terutama di subtitle bawah!), itu BUG KRITIS — WAJIB perbaiki `updateSubtitles` agar membaca `w.word` + `w.start` + `w.end` dan set `needsPolish: true`!\n\
+                    AUDIT KETAT 7 HAL WAJIB:\n\
+                    0. ZERO BLANK FRAME & ZERO UNDEFINED: Jika salah satu dari 3 screenshot tampak BLANK kosong di tengah (hanya progress bar atas dan subtitle bawah) ATAU ada tulisan `undefined`/`null`/`NaN`, itu BUG KRITIS — WAJIB set `needsPolish: true`, tambahkan fungsi `setActiveAct(time)` yang menjamin tepat 1 `.act` selalu `opacity: 1; visibility: visible` di setiap detik `0..TOTAL_SEC`, dan pastikan `updateSubtitles` membaca `w.word` + `w.start` + `w.end`!\n\
                     1. ZERO TABRAKAN & OVERFLOW: Cek apakah ada teks yang saling menimpa, terpotong di tepi kiri/kanan, keluar dari kartu, atau menabrak subtitle karaoke di `bottom: 132px`. Jika ada, perbaiki dengan CSS Flex/Grid spacing, `overflow-wrap: break-word`, dan `padding-bottom: 300px`.\n\
                     2. KONTRAS & TIPOGRAFI MOBILE: Pastikan semua teks & subtitle memiliki kontras >= 4.5:1 (dilarang teks putih di background terang atau teks gelap di background gelap) dengan ukuran judul 56–72px dan subtitle 42–46px.\n\
                     3. KEKAYAAN VISUAL SVG: Jika panggung tengah (`.act-stage`) terlihat kosong, terlalu sepi, atau hanya berisi kotak teks polos tanpa ilustrasi SVG / diagram / grafik / mockup visual, WAJIB tambahkan elemen `<svg>` vektor besar yang hidup dan dianimasikan GSAP!\n\
@@ -1006,11 +1050,13 @@ pub async fn ai_repair_hyperframe_video(
     req: RepairHyperframeRequest,
 ) -> Result<RepairHyperframeResponse, String> {
     let resolved = byok::resolve_active_provider(&app)?;
+    let (engine_label, sdk_ref) = detect_hyperframe_sdk_reference(&req.broken_html);
     let system_prompt = format!(
-        "Kamu adalah Debugging Engineer untuk Synkcut v3.0 HyperFrames (HTML5 + Three.js S3 Kit + GSAP 3 + SVG).\n\
-        Perbaiki error runtime pada dokumen HTML berikut agar `window.render(t)` jalan 100% mulus di semua timestamp tanpa exception, tetap mempertahankan kualitas visual anti-AI-slop & local vendor `./vendor/gsap.min.js` + `./vendor/s3-kit.js`.\n\
+        "Kamu adalah Debugging Engineer untuk Synkcut v3.5 HyperFrames ({engine_label}).\n\
+        Perbaiki error runtime / blank frame / undefined subtitle pada dokumen HTML berikut agar `window.render(t)` jalan 100% mulus di semua timestamp tanpa exception dan TANPA layar blank.\n\
+        PERTAHANKAN engine aslinya ({engine_label}), `/*TRANSCRIPT*/null`, dan vendor lokal `./vendor/`.\n\
         Balas HANYA JSON: {{\"html\": \"<!DOCTYPE html>...</html>\"}}\n\n\
-        {HYPERFRAMES_S3_SDK_REFERENCE}"
+        {sdk_ref}"
     );
     let user_prompt = format!(
         "Proyek: \"{}\"\nError yang terjadi: {}\n\nHTML yang rusak:\n{}\n\nKembalikan HTML lengkap yang sudah diperbaiki dalam JSON `{{\"html\": \"...\"}}`.",
@@ -1036,17 +1082,65 @@ pub async fn ai_patch_hyperframe_video(
     req: PatchHyperframeRequest,
 ) -> Result<PatchHyperframeResponse, String> {
     let resolved = byok::resolve_active_provider(&app)?;
-    let focus_note = req
-        .active_scene_index
-        .map(|i| format!("User sedang fokus di Scene/Beat #{}.", i + 1))
-        .unwrap_or_else(|| "Perubahan berlaku sesuai permintaan user pada komposisi.".to_string());
+    let (engine_label, sdk_ref) = detect_hyperframe_sdk_reference(&req.current_html);
+    let is_editorial = req.current_html.contains("editorial-kit.js")
+        || req.current_html.contains("mountEditorialRender");
+
+    let act_count_est = if is_editorial {
+        5usize
+    } else {
+        let found = req.current_html.matches("class=\"act").count()
+            + req.current_html.matches("class='act").count();
+        found.clamp(3, 6)
+    };
+
+    let focus_note = if let Some(scene_idx) = req.active_scene_index {
+        let total_scenes = req.scene_count.unwrap_or(act_count_est).max(1);
+        let mapped_act = if let (Some(st), Some(tot)) = (req.active_scene_start_sec, req.total_duration_sec) {
+            if tot > 0.5 {
+                let mid = (st + req.active_scene_end_sec.unwrap_or(st)) * 0.5;
+                (((mid / tot) * (act_count_est as f64)).floor() as usize).min(act_count_est - 1)
+            } else {
+                ((scene_idx * act_count_est) / total_scenes).min(act_count_est - 1)
+            }
+        } else {
+            ((scene_idx * act_count_est) / total_scenes).min(act_count_est - 1)
+        };
+        let time_range = match (req.active_scene_start_sec, req.active_scene_end_sec) {
+            (Some(s), Some(e)) => format!(" (rentang waktu {s:.1}s–{e:.1}s)"),
+            _ => String::new(),
+        };
+        let text_snippet = req
+            .active_scene_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|t| format!(" | Narasi scene ini: \"{t}\""))
+            .unwrap_or_default();
+        let target_fn = if is_editorial {
+            format!("`drawBeat{mapped_act}` / chapters[{mapped_act}]")
+        } else {
+            format!("Act #{mapped_act} (`.act-{mapped_act}` atau blok urutan ke-{} dari {act_count_est})", mapped_act + 1)
+        };
+        format!(
+            "FOKUS KETAT 1 BAGIAN SAJA: User sedang fokus di Scene #{} dari {total_scenes}{time_range}{text_snippet}.\n\
+            Di dalam dokumen HTML saat ini, bagian tersebut berada pada {target_fn}.\n\
+            ATURAN ISOLASI WAJIB: HANYA ubah {target_fn}! SALIN PERSIS tanpa mengubah sedikit pun semua babak/Act lainnya agar animasi bagian lain yang sudah bagus TIDAK RUSAK atau ikut berubah!",
+            scene_idx + 1
+        )
+    } else {
+        "Perubahan berlaku global sesuai permintaan user pada seluruh komposisi.".to_string()
+    };
 
     let system_prompt = format!(
-        "Kamu adalah AI Director & Creative Technologist untuk Synkcut v3.0 HyperFrames (HTML + Three.js S3 + GSAP 3 + SVG + Impeccable).\n\
-        Terapkan permintaan revisi user secara presisi pada dokumen HTML HyperFrames saat ini.\n\
-        Pertahankan `const TRANSCRIPT = /*TRANSCRIPT*/null`, local vendor `./vendor/gsap.min.js` & `./vendor/s3-kit.js`, kontrak `window.render(t)`, dan aturan anti-AI-slop.\n\
+        "Kamu adalah AI Director & Motion Designer untuk Synkcut v3.5 ({engine_label}).\n\
+        Terapkan permintaan revisi user secara presisi pada dokumen HTML saat ini.\n\
+        ATURAN WAJIB:\n\
+        1. PERTAHANKAN engine yang sama ({engine_label}) — JANGAN mengubah proyek 2D/Editorial menjadi Three.js atau sebaliknya kecuali user secara eksplisit meminta ganti gaya.\n\
+        2. PERTAHANKAN `const TRANSCRIPT = /*TRANSCRIPT*/null`, semua path `./vendor/`, kontrak `window.render(t)`, dan pastikan ZERO blank frame serta ZERO teks `undefined`.\n\
+        3. Jika instruksi berfokus pada 1 Scene/Babak saja, JAGA 100% kode babak lain tetap persis sama karakter-per-karakter!\n\
         Balas HANYA JSON valid: {{\"reply\": \"Penjelasan singkat 1 kalimat Bahasa Indonesia tentang apa yang diubah\", \"html\": \"<!DOCTYPE html>...</html>\"}}\n\n\
-        {HYPERFRAMES_S3_SDK_REFERENCE}"
+        {sdk_ref}"
     );
     let user_prompt = format!(
         "Proyek: \"{}\"\n{focus_note}\nPermintaan User: \"{}\"\n\nHTML saat ini:\n{}\n\nKembalikan JSON `{{\"reply\": \"...\", \"html\": \"...\"}}`.",

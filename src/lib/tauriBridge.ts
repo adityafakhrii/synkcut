@@ -1426,6 +1426,11 @@ export async function aiPatchHyperframeVideo(req: {
   currentHtml: string;
   instruction: string;
   activeSceneIndex?: number | null;
+  sceneCount?: number | null;
+  activeSceneStartSec?: number | null;
+  activeSceneEndSec?: number | null;
+  activeSceneText?: string | null;
+  totalDurationSec?: number | null;
 }): Promise<{ html: string; reply: string; lintFixes: string[]; providerUsed: string }> {
   return invoke<{ html: string; reply: string; lintFixes: string[]; providerUsed: string }>(
     "ai_patch_hyperframe_video",

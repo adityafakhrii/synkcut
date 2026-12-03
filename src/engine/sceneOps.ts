@@ -892,6 +892,18 @@ export function normalizeProject(
         typeof rawStyle.showProgressBar === "boolean"
           ? rawStyle.showProgressBar
           : fbStyle?.showProgressBar ?? true,
+      mascotMode:
+        rawStyle.mascotMode === "kodi" ||
+        rawStyle.mascotMode === "custom" ||
+        rawStyle.mascotMode === "none"
+          ? rawStyle.mascotMode
+          : fbStyle?.mascotMode,
+      mascotDataUrl:
+        typeof rawStyle.mascotDataUrl === "string"
+          ? rawStyle.mascotDataUrl
+          : rawStyle.mascotDataUrl === null
+            ? null
+            : fbStyle?.mascotDataUrl,
       customDesign,
       bgm: {
         preset: asStr(rawBgm.preset, fbStyle?.bgm?.preset ?? "none"),

@@ -602,7 +602,8 @@ pub async fn call_llm_json(
                 "contents": [{ "role": "user", "parts": parts }],
                 "generationConfig": {
                     "responseMimeType": "application/json",
-                    "temperature": 0.55
+                    "temperature": 0.55,
+                    "maxOutputTokens": 32768
                 }
             });
 
@@ -615,7 +616,7 @@ pub async fn call_llm_json(
 
             let gemini_client = reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(12))
-                .timeout(std::time::Duration::from_secs(60))
+                .timeout(std::time::Duration::from_secs(90))
                 .build()
                 .map_err(|e| format!("Gagal membuat HTTP client: {e}"))?;
 

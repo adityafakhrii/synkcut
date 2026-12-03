@@ -3,8 +3,10 @@ import { Check, ImagePlus, RotateCcw, Trash2 } from "lucide-react";
 import {
   DEFAULT_BRAND_KIT,
   loadBrandKit,
+  readMascotFileAsDataUrl,
   saveBrandKit,
   type BrandKit,
+  type MascotMode,
 } from "../lib/brandKit";
 
 const BRAND_SWATCHES = [
@@ -48,6 +50,17 @@ export default function BrandKitSettings() {
       }
     };
     reader.readAsDataURL(file);
+  }
+
+  async function handleMascotUpload(ev: React.ChangeEvent<HTMLInputElement>) {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readMascotFileAsDataUrl(file, 512);
+      updateKit({ mascotMode: "custom", mascotDataUrl: dataUrl });
+    } catch {
+      // Ignore unreadable image
+    }
   }
 
   return (
@@ -268,6 +281,107 @@ export default function BrandKitSettings() {
                   type="file"
                   accept="image/png,image/svg+xml,image/webp,image/jpeg"
                   onChange={handleLogoUpload}
+                  className="hidden"
+                />
+              </label>
+            )}
+          </div>
+
+          <div
+            className="space-y-2.5 border-t pt-3.5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div>
+              <label className="block text-xs font-semibold">Maskot Animasi (Ganti Kodi)</label>
+              <p className="mt-0.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                Upload PNG/WebP transparan maskot brand (mis. Coding Junior) — otomatis berlaku di video baru maupun yang sudah jadi.
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { id: "kodi", label: "Kodi Bawaan" },
+                  { id: "custom", label: "Maskot Custom" },
+                  { id: "none", label: "Tanpa Maskot" },
+                ] as Array<{ id: MascotMode; label: string }>
+              ).map((m) => {
+                const active = kit.mascotMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => updateKit({ mascotMode: m.id })}
+                    className="rounded-md py-1.5 text-[11px] font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: active ? "var(--accent-soft)" : "var(--bg-elevated)",
+                      border: active
+                        ? "1px solid var(--accent)"
+                        : "1px solid var(--border-subtle)",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {kit.mascotDataUrl ? (
+              <div
+                className="flex items-center justify-between gap-3 rounded-lg p-2.5"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={kit.mascotDataUrl}
+                    alt="Maskot custom"
+                    className="h-12 w-12 rounded object-contain p-1"
+                    style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
+                  />
+                  <div className="text-[11px]">
+                    <div className="font-semibold">Maskot Custom Aktif</div>
+                    <label
+                      className="underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      Ganti gambar
+                      <input
+                        type="file"
+                        accept="image/png,image/webp,image/svg+xml"
+                        onChange={handleMascotUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateKit({ mascotDataUrl: null, mascotMode: "kodi" })}
+                  className="ui-btn-secondary inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer"
+                  style={{ color: "var(--danger)" }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Hapus
+                </button>
+              </div>
+            ) : (
+              <label
+                className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border-dashed py-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  border: "1px dashed var(--border-strong)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <ImagePlus className="h-4 w-4" />
+                Upload Maskot PNG Transparan
+                <input
+                  type="file"
+                  accept="image/png,image/webp,image/svg+xml"
+                  onChange={handleMascotUpload}
                   className="hidden"
                 />
               </label>
