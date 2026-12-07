@@ -96,6 +96,7 @@ import {
   aiPatchHyperframeVideo,
   aiPlanStoryboard,
   captureHyperframePoster,
+  cancelHyperframeExport,
   checkSidecars,
   cutAudioSegment,
   ensureAudioPackAsset,
@@ -351,6 +352,7 @@ export default function StudioView({
   const [resolution, setResolution] = useState<"1080p" | "720p">("1080p");
   const [exportFps, setExportFps] = useState<30 | 60>(30);
   const [isExporting, setIsExporting] = useState(false);
+  const [isCancellingExport, setIsCancellingExport] = useState(false);
   const [exportStage, setExportStage] = useState<"idle" | "init" | "encoding" | "muxing" | "done">(
     "idle"
   );
@@ -363,6 +365,10 @@ export default function StudioView({
   const [isExportingRemotion, setIsExportingRemotion] = useState(false);
   const [remotionExportDir, setRemotionExportDir] = useState<string | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const exportRunIdRef = useRef(0);
+  const exportStartedAtRef = useRef(0);
+  const exportPctRef = useRef(0);
+  exportPctRef.current = exportPct;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoPoolRef = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -593,6 +599,20 @@ export default function StudioView({
     listenExportProgress((ev) => {
       setExportPct(ev.percent);
       setExportMessage(ev.message);
+      if (
+        ev.stage === "init" ||
+        ev.stage === "encoding" ||
+        ev.stage === "muxing" ||
+        ev.stage === "done"
+      ) {
+        setExportStage(ev.stage);
+      }
+      if (exportStartedAtRef.current > 0 && ev.percent > 3 && ev.percent < 99.5) {
+        const elapsed = Date.now() - exportStartedAtRef.current;
+        setExportElapsedMs(elapsed);
+        const estTotal = elapsed / (ev.percent / 100);
+        setExportEtaMs(Math.max(500, Math.round(estTotal - elapsed)));
+      }
     }).then((fn) => {
       unlisten = fn;
     });
@@ -605,6 +625,22 @@ export default function StudioView({
       }
     };
   }, []);
+
+  // Keep elapsed & ETA live during native HyperFrames/FFmpeg export so UI never looks frozen
+  useEffect(() => {
+    if (!isExporting) return;
+    const timer = window.setInterval(() => {
+      if (exportStartedAtRef.current <= 0) return;
+      const elapsed = Date.now() - exportStartedAtRef.current;
+      setExportElapsedMs(elapsed);
+      const pct = exportPctRef.current;
+      if (pct >= 4 && pct < 99.5) {
+        const estTotal = elapsed / (pct / 100);
+        setExportEtaMs(Math.max(500, Math.round(estTotal - elapsed)));
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isExporting]);
 
   // Resolve cached BGM WAV asset whenever preset changes
   useEffect(() => {
@@ -2752,8 +2788,42 @@ export default function StudioView({
 
   /* ---------------- Export Pipeline ---------------- */
 
-  function handleCancelExport() {
+  function handleCancelExport(forceClose = false) {
+    setIsCancellingExport(true);
+    setExportMessage("Membatalkan export...");
     exportAbortRef.current?.abort();
+    cancelHyperframeExport().catch(() => {});
+
+    if (forceClose) {
+      exportRunIdRef.current += 1;
+      exportStartedAtRef.current = 0;
+      exportAbortRef.current = null;
+      setIsExporting(false);
+      setIsCancellingExport(false);
+      setExportStage("idle");
+      setExportPct(0);
+      setExportEtaMs(null);
+      setExportMessage("Export dibatalkan.");
+      setShowExportModal(false);
+      showToast("Export dihentikan dan ditutup");
+      return;
+    }
+
+    const runAtCancel = exportRunIdRef.current;
+    window.setTimeout(() => {
+      if (exportRunIdRef.current === runAtCancel && exportAbortRef.current) {
+        exportRunIdRef.current += 1;
+        exportStartedAtRef.current = 0;
+        exportAbortRef.current = null;
+        setIsExporting(false);
+        setIsCancellingExport(false);
+        setExportStage("idle");
+        setExportPct(0);
+        setExportEtaMs(null);
+        setExportMessage("Export dibatalkan.");
+        showToast("Export dibatalkan");
+      }
+    }, 2200);
   }
 
   async function handleExportRemotionProject() {
@@ -2793,9 +2863,12 @@ export default function StudioView({
 
     const controller = new AbortController();
     exportAbortRef.current = controller;
+    const myExportId = ++exportRunIdRef.current;
+    exportStartedAtRef.current = Date.now();
 
     setIsPlaying(false);
     setIsExporting(true);
+    setIsCancellingExport(false);
     setExportStage("init");
     setExportPct(0);
     setExportElapsedMs(0);
@@ -2812,6 +2885,7 @@ export default function StudioView({
         videoElement: activeMediaPath ? (videoPoolRef.current[activeMediaPath] ?? null) : null,
         signal: controller.signal,
         onProgress: (upd) => {
+          if (exportRunIdRef.current !== myExportId) return;
           setExportPct(upd.percent);
           setExportStage(upd.stage);
           setExportMessage(upd.message);
@@ -2819,9 +2893,11 @@ export default function StudioView({
           if (upd.etaMs !== undefined) setExportEtaMs(upd.etaMs);
         },
       });
+      if (exportRunIdRef.current !== myExportId) return;
       setExportStage("done");
       setExportResult(result);
     } catch (err) {
+      if (exportRunIdRef.current !== myExportId) return;
       if (err instanceof ExportCancelledError) {
         setExportStage("idle");
         setExportPct(0);
@@ -2831,8 +2907,12 @@ export default function StudioView({
         setExportError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      exportAbortRef.current = null;
-      setIsExporting(false);
+      if (exportRunIdRef.current === myExportId) {
+        exportAbortRef.current = null;
+        exportStartedAtRef.current = 0;
+        setIsExporting(false);
+        setIsCancellingExport(false);
+      }
     }
   }
 
@@ -5420,9 +5500,21 @@ export default function StudioView({
               </div>
               <button
                 type="button"
-                disabled={isExporting}
-                onClick={() => setShowExportModal(false)}
-                className="ui-btn-secondary flex h-7 w-7 items-center justify-center rounded disabled:opacity-40 cursor-pointer"
+                onClick={() => {
+                  if (!isExporting) {
+                    setShowExportModal(false);
+                  } else {
+                    handleCancelExport(isCancellingExport);
+                  }
+                }}
+                className="ui-btn-secondary flex h-7 w-7 items-center justify-center rounded cursor-pointer"
+                title={
+                  isExporting
+                    ? isCancellingExport
+                      ? "Tutup paksa jendela export"
+                      : "Batalkan export"
+                    : "Tutup"
+                }
                 aria-label="Tutup modal export"
               >
                 <X className="h-4 w-4" />
@@ -5694,11 +5786,11 @@ export default function StudioView({
                 {isExporting ? (
                   <button
                     type="button"
-                    onClick={handleCancelExport}
+                    onClick={() => handleCancelExport(isCancellingExport)}
                     className="ui-btn-secondary h-9 rounded-md px-3.5 text-xs font-semibold cursor-pointer"
                     style={{ color: "var(--danger)" }}
                   >
-                    Batalkan
+                    {isCancellingExport ? "Tutup Paksa" : "Batalkan"}
                   </button>
                 ) : (
                   <button

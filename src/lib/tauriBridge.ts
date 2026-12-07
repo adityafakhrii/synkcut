@@ -1546,6 +1546,15 @@ export async function exportHyperframeMp4(params: {
   });
 }
 
+export async function cancelHyperframeExport(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke("cancel_hyperframe_export");
+  } catch {
+    // ignore if command is unavailable in non-Tauri env
+  }
+}
+
 /**
  * AI Auto-Director helper: resolves visual medium cleanly without noisy example keyword biases.
  * Priority: explicit user switch > attached reference medium > AI Storyboard Director decision > explicit "3d/diorama" request > 2d_freeform.

@@ -6,17 +6,37 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 static CDP_SEQ: AtomicU64 = AtomicU64::new(1);
 static PREVIEW_SEQ: AtomicU64 = AtomicU64::new(1);
+static EXPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) const CANCELLED_ERR_MARKER: &str = "__SYNKCUT_CANCELLED__";
+
+fn is_export_cancelled() -> bool {
+    EXPORT_CANCELLED.load(Ordering::SeqCst)
+}
+
+fn check_export_cancelled() -> Result<(), String> {
+    if is_export_cancelled() {
+        Err(CANCELLED_ERR_MARKER.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn cancel_hyperframe_export() {
+    EXPORT_CANCELLED.store(true, Ordering::SeqCst);
+}
 
 struct PreviewServerState {
     port: u16,
@@ -366,6 +386,117 @@ fn resolve_ffmpeg_binary() -> Result<PathBuf, String> {
     }
 
     Err("Sidecar FFmpeg tidak ditemukan di folder aplikasi Synkcut.".to_string())
+}
+
+fn resolve_ffprobe_sibling(ffmpeg_bin: &Path) -> Option<PathBuf> {
+    let candidates: &[&str] = if cfg!(target_os = "windows") {
+        &["ffprobe.exe", "ffprobe-x86_64-pc-windows-msvc.exe", "ffprobe"]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "ffprobe",
+            "ffprobe-aarch64-apple-darwin",
+            "ffprobe-x86_64-apple-darwin",
+        ]
+    } else {
+        &["ffprobe", "ffprobe-x86_64-unknown-linux-gnu"]
+    };
+    if let Some(dir) = ffmpeg_bin.parent() {
+        for name in candidates {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for sys in [
+            "/opt/homebrew/bin/ffprobe",
+            "/usr/local/bin/ffprobe",
+            "/usr/bin/ffprobe",
+        ] {
+            let p = PathBuf::from(sys);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+async fn probe_clip_duration_secs(ffmpeg_bin: &Path, media_path: &str) -> Option<f64> {
+    let ffprobe_bin = resolve_ffprobe_sibling(ffmpeg_bin)?;
+    let mut cmd = Command::new(ffprobe_bin);
+    cmd.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        media_path,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let out = tokio::time::timeout(Duration::from_secs(6), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    raw.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|d| d.is_finite() && *d > 0.05)
+}
+
+async fn wait_child_with_cancel_and_timeout(
+    mut child: tokio::process::Child,
+    timeout_secs: u64,
+    label: &str,
+) -> Result<(bool, String), String> {
+    let stderr_handle = child.stderr.take().map(|err| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut reader = err;
+            let _ = reader.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+    let mut tick = tokio::time::interval(Duration::from_millis(150));
+
+    loop {
+        tokio::select! {
+            res = child.wait() => {
+                let status = res.map_err(|e| format!("Gagal menunggu proses {label}: {e}"))?;
+                let stderr = match stderr_handle {
+                    Some(h) => h.await.unwrap_or_default(),
+                    None => String::new(),
+                };
+                return Ok((status.success(), stderr));
+            }
+            _ = tick.tick() => {
+                if is_export_cancelled() {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(CANCELLED_ERR_MARKER.to_string());
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(format!("Proses {label} melewati batas waktu ({timeout_secs} detik) dan dihentikan otomatis agar tidak macet."));
+                }
+            }
+        }
+    }
 }
 
 async fn pick_free_port() -> Result<u16, String> {
@@ -982,32 +1113,34 @@ pub(crate) async fn stitch_segments_with_xfade(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x0800_0000);
 
-    let out = cmd
-        .output()
-        .await
+    let child = cmd
+        .spawn()
         .map_err(|e| format!("Gagal menjalankan FFmpeg xfade: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
+    let (ok, stderr) = wait_child_with_cancel_and_timeout(child, 120, "transisi xfade").await?;
+    if !ok {
         return Err(format!("FFmpeg xfade gagal: {stderr}"));
     }
     Ok(())
 }
 
-pub(crate) async fn render_footage_segment_ffmpeg(
+#[allow(clippy::too_many_arguments)]
+async fn run_footage_ffmpeg_once(
     ffmpeg_bin: &Path,
     seg: &HyperframeFootageSegment,
     out_path: &Path,
     ass_path: &Path,
+    has_ass: bool,
     out_w: u32,
     out_h: u32,
     fps: u32,
     codec_name: &str,
     bitrate: &str,
-    extra_tail_sec: f64,
+    seg_dur: f64,
+    safe_trim: f64,
+    needs_loop: bool,
+    app: Option<&AppHandle>,
+    pct_range: (f64, f64),
 ) -> Result<(), String> {
-    let seg_dur = (seg.end_sec - seg.start_sec).max(0.2) + extra_tail_sec.max(0.0);
-    let trim_s = seg.trim_start_sec.max(0.0);
-    let has_ass = write_segment_ass_subtitles(ass_path, seg, out_w, out_h);
     let ass_filter_suffix = if has_ass {
         let escaped = ass_path
             .to_string_lossy()
@@ -1024,6 +1157,8 @@ pub(crate) async fn render_footage_segment_ffmpeg(
         .filter(|p| !p.trim().is_empty() && Path::new(p).is_file());
 
     let mut cmd = Command::new(ffmpeg_bin);
+    cmd.arg("-y").arg("-nostdin");
+
     if let Some(sec_path) = has_secondary {
         let half_h = out_h / 2;
         let filter = format!(
@@ -1031,42 +1166,29 @@ pub(crate) async fn render_footage_segment_ffmpeg(
              [1:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h},fps={fps},setsar=1[bot];\
              [top][bot]vstack=inputs=2{ass_filter_suffix},format=yuv420p[vout]"
         );
+        if needs_loop {
+            cmd.args(["-stream_loop", "-1"]);
+        }
         cmd.args([
-            "-y",
-            "-stream_loop",
-            "-1",
             "-ss",
-            &format!("{trim_s:.3}"),
-            "-t",
-            &format!("{seg_dur:.3}"),
+            &format!("{safe_trim:.3}"),
             "-i",
             &seg.media_path,
             "-stream_loop",
             "-1",
-            "-t",
-            &format!("{seg_dur:.3}"),
             "-i",
             sec_path,
             "-filter_complex",
             &filter,
             "-map",
             "[vout]",
+            "-t",
+            &format!("{seg_dur:.3}"),
             "-an",
+            "-sn",
+            "-dn",
             "-c:v",
             codec_name,
-            "-b:v",
-            bitrate,
-            "-r",
-            &fps.to_string(),
-            "-color_range",
-            "tv",
-            "-colorspace",
-            "bt709",
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-            out_path.to_string_lossy().as_ref(),
         ]);
     } else {
         let zoom_factor: f64 = match seg.motion_preset.as_deref() {
@@ -1079,52 +1201,240 @@ pub(crate) async fn render_footage_segment_ffmpeg(
         let vf = format!(
             "scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps={fps},setsar=1{ass_filter_suffix},format=yuv420p"
         );
+        if needs_loop {
+            cmd.args(["-stream_loop", "-1"]);
+        }
         cmd.args([
-            "-y",
-            "-stream_loop",
-            "-1",
             "-ss",
-            &format!("{trim_s:.3}"),
-            "-t",
-            &format!("{seg_dur:.3}"),
+            &format!("{safe_trim:.3}"),
             "-i",
             &seg.media_path,
             "-vf",
             &vf,
+            "-t",
+            &format!("{seg_dur:.3}"),
             "-an",
+            "-sn",
+            "-dn",
             "-c:v",
             codec_name,
-            "-b:v",
-            bitrate,
-            "-r",
-            &fps.to_string(),
-            "-color_range",
-            "tv",
-            "-colorspace",
-            "bt709",
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-            out_path.to_string_lossy().as_ref(),
         ]);
     }
 
+    if codec_name == "libx264" {
+        cmd.args(["-preset", "veryfast"]);
+    }
+    cmd.args([
+        "-b:v",
+        bitrate,
+        "-r",
+        &fps.to_string(),
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        out_path.to_string_lossy().as_ref(),
+    ]);
+
     cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x0800_0000);
 
-    let out = cmd
-        .output()
-        .await
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Gagal memproses segmen footage kamera: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("FFmpeg gagal merender segmen footage: {stderr}"));
+
+    let stdout = child.stdout.take();
+    let stderr_handle = child.stderr.take().map(|err| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut reader = err;
+            let _ = reader.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+
+    if let Some(out_stream) = stdout {
+        let mut lines = BufReader::new(out_stream).lines();
+        let mut last_emit = tokio::time::Instant::now();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        let mut tick = tokio::time::interval(Duration::from_millis(150));
+
+        loop {
+            tokio::select! {
+                line_res = lines.next_line() => {
+                    match line_res {
+                        Ok(Some(line)) => {
+                            if let Some(raw_us) = line.strip_prefix("out_time_us=") {
+                                if let Ok(us) = raw_us.trim().parse::<f64>() {
+                                    let ratio = (us / 1_000_000.0 / seg_dur.max(0.1)).clamp(0.0, 0.99);
+                                    if let Some(app_h) = app {
+                                        if last_emit.elapsed() >= Duration::from_millis(280) {
+                                            last_emit = tokio::time::Instant::now();
+                                            let pct = pct_range.0 + ratio * (pct_range.1 - pct_range.0);
+                                            let _ = app_h.emit(
+                                                "export-progress",
+                                                ExportProgressEvent {
+                                                    stage: "encoding".to_string(),
+                                                    percent: pct,
+                                                    message: format!(
+                                                        "Memotong & memproses klip kamera ({:.0}%)...",
+                                                        ratio * 100.0
+                                                    ),
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+                _ = tick.tick() => {
+                    if is_export_cancelled() {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        return Err(CANCELLED_ERR_MARKER.to_string());
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        return Err("Render klip kamera melewati batas waktu (120 detik) dan dihentikan otomatis.".to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let (ok, stderr) = wait_child_with_cancel_and_timeout(child, 30, "selesai segmen kamera").await?;
+    let extra_err = match stderr_handle {
+        Some(h) => h.await.unwrap_or_default(),
+        None => String::new(),
+    };
+    if !ok {
+        let combined = if extra_err.trim().is_empty() { stderr } else { extra_err };
+        return Err(format!("FFmpeg gagal merender segmen footage: {combined}"));
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn render_footage_segment_ffmpeg_with_progress(
+    ffmpeg_bin: &Path,
+    seg: &HyperframeFootageSegment,
+    out_path: &Path,
+    ass_path: &Path,
+    out_w: u32,
+    out_h: u32,
+    fps: u32,
+    codec_name: &str,
+    bitrate: &str,
+    extra_tail_sec: f64,
+    app: Option<&AppHandle>,
+    pct_range: (f64, f64),
+) -> Result<(), String> {
+    check_export_cancelled()?;
+    let seg_dur = (seg.end_sec - seg.start_sec).max(0.2) + extra_tail_sec.max(0.0);
+    let raw_trim = seg.trim_start_sec.max(0.0);
+    let clip_dur = probe_clip_duration_secs(ffmpeg_bin, &seg.media_path).await;
+    let (safe_trim, needs_loop) = match clip_dur {
+        Some(dur) if dur > seg_dur + 0.08 => {
+            let clamped = raw_trim.min((dur - seg_dur - 0.04).max(0.0));
+            (clamped, false)
+        }
+        Some(dur) if dur > 0.15 => {
+            let wrapped = raw_trim % dur;
+            (wrapped, true)
+        }
+        _ => (raw_trim, true),
+    };
+
+    let has_ass = write_segment_ass_subtitles(ass_path, seg, out_w, out_h);
+    let first_res = run_footage_ffmpeg_once(
+        ffmpeg_bin,
+        seg,
+        out_path,
+        ass_path,
+        has_ass,
+        out_w,
+        out_h,
+        fps,
+        codec_name,
+        bitrate,
+        seg_dur,
+        safe_trim,
+        needs_loop,
+        app,
+        pct_range,
+    )
+    .await;
+
+    match first_res {
+        Ok(()) => Ok(()),
+        Err(e) if e == CANCELLED_ERR_MARKER => Err(e),
+        Err(_e) if codec_name == "h264_videotoolbox" => {
+            // Automatic Apple Silicon fallback to libx264 for tricky HDR/10-bit or unusual clips
+            run_footage_ffmpeg_once(
+                ffmpeg_bin,
+                seg,
+                out_path,
+                ass_path,
+                has_ass,
+                out_w,
+                out_h,
+                fps,
+                "libx264",
+                bitrate,
+                seg_dur,
+                safe_trim,
+                needs_loop,
+                app,
+                pct_range,
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(crate) async fn render_footage_segment_ffmpeg(
+    ffmpeg_bin: &Path,
+    seg: &HyperframeFootageSegment,
+    out_path: &Path,
+    ass_path: &Path,
+    out_w: u32,
+    out_h: u32,
+    fps: u32,
+    codec_name: &str,
+    bitrate: &str,
+    extra_tail_sec: f64,
+) -> Result<(), String> {
+    render_footage_segment_ffmpeg_with_progress(
+        ffmpeg_bin,
+        seg,
+        out_path,
+        ass_path,
+        out_w,
+        out_h,
+        fps,
+        codec_name,
+        bitrate,
+        extra_tail_sec,
+        None,
+        (0.0, 100.0),
+    )
+    .await
 }
 
 async fn render_cdp_motion_span(
@@ -1149,6 +1459,7 @@ async fn render_cdp_motion_span(
     ff_cmd
         .args([
             "-y",
+            "-nostdin",
             "-f",
             "image2pipe",
             "-vcodec",
@@ -1161,6 +1472,12 @@ async fn render_cdp_motion_span(
             &format!("scale={out_w}:{out_h}:flags=lanczos,format=yuv420p"),
             "-c:v",
             codec_name,
+        ]);
+    if codec_name == "libx264" {
+        ff_cmd.args(["-preset", "veryfast"]);
+    }
+    ff_cmd
+        .args([
             "-b:v",
             bitrate,
             "-r",
@@ -1192,6 +1509,10 @@ async fn render_cdp_motion_span(
 
     let mut pipe_err: Option<String> = None;
     for fidx in 0..span_frames {
+        if is_export_cancelled() {
+            pipe_err = Some(CANCELLED_ERR_MARKER.to_string());
+            break;
+        }
         let t_sec = start_sec + (fidx as f64) / (safe_fps as f64);
         match sess.render_and_capture_jpeg(t_sec, 92).await {
             Ok(jpg) => {
@@ -1220,17 +1541,13 @@ async fn render_cdp_motion_span(
     }
 
     drop(ff_stdin);
-    let ff_out = ff_child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("Gagal menunggu proses FFmpeg: {e}"))?;
-
     if let Some(err) = pipe_err {
-        let stderr = String::from_utf8_lossy(&ff_out.stderr);
-        return Err(format!("{err}\n{stderr}"));
+        let _ = ff_child.kill().await;
+        let _ = ff_child.wait().await;
+        return Err(err);
     }
-    if !ff_out.status.success() {
-        let stderr = String::from_utf8_lossy(&ff_out.stderr);
+    let (ok, stderr) = wait_child_with_cancel_and_timeout(ff_child, 120, "encode animasi").await?;
+    if !ok {
         return Err(format!("Encoding H.264 gagal: {stderr}"));
     }
     Ok(())
@@ -1241,6 +1558,7 @@ pub async fn export_hyperframe_mp4(
     app: AppHandle,
     req: ExportHyperframeMp4Request,
 ) -> Result<ExportResult, String> {
+    EXPORT_CANCELLED.store(false, Ordering::SeqCst);
     let ffmpeg_bin = resolve_ffmpeg_binary()?;
     let safe_fps = req.fps.clamp(24, 60);
     let safe_dur = if req.duration_sec.is_finite() {
@@ -1374,12 +1692,8 @@ pub async fn export_hyperframe_mp4(
             Vec::new()
         };
 
-        let needs_cdp = parts.iter().any(|p| matches!(p, TimelinePart::Motion(_, _)));
-        let mut maybe_sess = if needs_cdp {
-            Some(CdpSession::launch(req.html, 1080, 1920, capture_scale).await?)
-        } else {
-            None
-        };
+        let mut maybe_sess: Option<CdpSession> = None;
+        let html_for_cdp = req.html;
 
         let mut seg_paths: Vec<PathBuf> = Vec::with_capacity(parts.len());
         let mut frame_cursor = 0u32;
@@ -1387,6 +1701,10 @@ pub async fn export_hyperframe_mp4(
         let total_parts = parts.len();
 
         for (pidx, part) in parts.into_iter().enumerate() {
+            if is_export_cancelled() {
+                hybrid_err = Some(CANCELLED_ERR_MARKER.to_string());
+                break;
+            }
             let seg_mp4 = work_dir.join(format!("seg_{pidx:03}.mp4"));
             let extra_tail = if use_xfade && pidx + 1 < total_parts {
                 xfade_dur
@@ -1395,6 +1713,15 @@ pub async fn export_hyperframe_mp4(
             };
             match part {
                 TimelinePart::Motion(st, en) => {
+                    if maybe_sess.is_none() {
+                        match CdpSession::launch(html_for_cdp.clone(), 1080, 1920, capture_scale).await {
+                            Ok(s) => maybe_sess = Some(s),
+                            Err(e) => {
+                                hybrid_err = Some(e);
+                                break;
+                            }
+                        }
+                    }
                     if let Some(ref mut sess) = maybe_sess {
                         if let Err(e) = render_cdp_motion_span(
                             sess,
@@ -1421,17 +1748,29 @@ pub async fn export_hyperframe_mp4(
                 }
                 TimelinePart::Footage(fseg) => {
                     let ass_file = work_dir.join(format!("seg_{pidx:03}.ass"));
+                    let f_frames = (((fseg.end_sec - fseg.start_sec) * (safe_fps as f64)).round()
+                        as u32)
+                        .max(1);
+                    let pct_start = 5.0
+                        + ((frame_cursor as f64) / (total_frames.max(1) as f64)).min(0.94) * 80.0;
+                    let pct_end = 5.0
+                        + ((frame_cursor.saturating_add(f_frames) as f64)
+                            / (total_frames.max(1) as f64))
+                            .min(0.95)
+                            * 80.0;
                     let _ = app.emit(
                         "export-progress",
                         ExportProgressEvent {
                             stage: "encoding".to_string(),
-                            percent: 5.0
-                                + ((frame_cursor as f64) / (total_frames.max(1) as f64)).min(0.95)
-                                    * 80.0,
-                            message: "Memotong & menyatukan klip kamera B-Roll...".to_string(),
+                            percent: pct_start,
+                            message: format!(
+                                "Memotong & memproses klip kamera {}/{}...",
+                                pidx + 1,
+                                total_parts
+                            ),
                         },
                     );
-                    if let Err(e) = render_footage_segment_ffmpeg(
+                    if let Err(e) = render_footage_segment_ffmpeg_with_progress(
                         &ffmpeg_bin,
                         &fseg,
                         &seg_mp4,
@@ -1442,15 +1781,14 @@ pub async fn export_hyperframe_mp4(
                         codec_name,
                         bitrate,
                         extra_tail,
+                        Some(&app),
+                        (pct_start, pct_end),
                     )
                     .await
                     {
                         hybrid_err = Some(e);
                         break;
                     }
-                    let f_frames = (((fseg.end_sec - fseg.start_sec) * (safe_fps as f64)).round()
-                        as u32)
-                        .max(1);
                     frame_cursor = frame_cursor.saturating_add(f_frames);
                     seg_paths.push(seg_mp4);
                 }
@@ -1465,6 +1803,11 @@ pub async fn export_hyperframe_mp4(
             return Err(err);
         }
 
+        if let Err(e) = check_export_cancelled() {
+            let _ = tokio::fs::remove_dir_all(&work_dir).await;
+            return Err(e);
+        }
+
         let mut stitched_with_xfade = false;
         if use_xfade && seg_paths.len() >= 2 {
             let _ = app.emit(
@@ -1475,7 +1818,7 @@ pub async fn export_hyperframe_mp4(
                     message: "Menyatukan transisi xfade antar adegan...".to_string(),
                 },
             );
-            if stitch_segments_with_xfade(
+            match stitch_segments_with_xfade(
                 &ffmpeg_bin,
                 &seg_paths,
                 &part_nominal_durs,
@@ -1487,9 +1830,13 @@ pub async fn export_hyperframe_mp4(
                 bitrate,
             )
             .await
-            .is_ok()
             {
-                stitched_with_xfade = true;
+                Ok(()) => stitched_with_xfade = true,
+                Err(e) if e == CANCELLED_ERR_MARKER => {
+                    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+                    return Err(e);
+                }
+                Err(_) => {}
             }
         }
 
@@ -1508,6 +1855,7 @@ pub async fn export_hyperframe_mp4(
             concat_cmd
                 .args([
                     "-y",
+                    "-nostdin",
                     "-f",
                     "concat",
                     "-safe",
@@ -1526,16 +1874,29 @@ pub async fn export_hyperframe_mp4(
             #[cfg(target_os = "windows")]
             concat_cmd.creation_flags(0x0800_0000);
 
-            let concat_out = concat_cmd
-                .output()
-                .await
+            let concat_child = concat_cmd
+                .spawn()
                 .map_err(|e| format!("Gagal menggabungkan segmen Hybrid: {e}"))?;
-            if !concat_out.status.success() {
-                let stderr = String::from_utf8_lossy(&concat_out.stderr);
+            let (ok, stderr) =
+                match wait_child_with_cancel_and_timeout(concat_child, 90, "penggabungan segmen")
+                    .await
+                {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let _ = tokio::fs::remove_dir_all(&work_dir).await;
+                        return Err(e);
+                    }
+                };
+            if !ok {
                 let _ = tokio::fs::remove_dir_all(&work_dir).await;
                 return Err(format!("Penggabungan segmen Hybrid gagal: {stderr}"));
             }
         }
+    }
+
+    if let Err(e) = check_export_cancelled() {
+        let _ = tokio::fs::remove_dir_all(&work_dir).await;
+        return Err(e);
     }
 
     // Mux with Synkcut's exact Neural TTS + BGM auto-ducking + SFX audio graph via atomic temp output!
@@ -1553,22 +1914,35 @@ pub async fn export_hyperframe_mp4(
     .await;
 
     let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    if is_export_cancelled() {
+        let _ = std::fs::remove_file(&tmp_final_path);
+        return Err(CANCELLED_ERR_MARKER.to_string());
+    }
     let res = mux_res?;
 
     // Mandatory decode integrity check before atomic publish (guarantees 0 corrupted MP4 exports!)
     let mut verify_cmd = Command::new(&ffmpeg_bin);
     verify_cmd
-        .args(["-v", "error", "-i", &tmp_final_path, "-f", "null", "-"])
+        .args(["-v", "error", "-nostdin", "-i", &tmp_final_path, "-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
     verify_cmd.creation_flags(0x0800_0000);
-    if let Ok(v_out) = verify_cmd.output().await {
-        let v_err = String::from_utf8_lossy(&v_out.stderr).trim().to_string();
-        if !v_out.status.success() || !v_err.is_empty() {
-            let _ = std::fs::remove_file(&tmp_final_path);
-            return Err(format!("Verifikasi integritas MP4 gagal (decode error): {v_err}"));
+    if let Ok(v_child) = verify_cmd.spawn() {
+        match wait_child_with_cancel_and_timeout(v_child, 60, "verifikasi MP4").await {
+            Ok((v_ok, v_err)) => {
+                let v_err = v_err.trim();
+                if !v_ok || !v_err.is_empty() {
+                    let _ = std::fs::remove_file(&tmp_final_path);
+                    return Err(format!("Verifikasi integritas MP4 gagal (decode error): {v_err}"));
+                }
+            }
+            Err(e) if e == CANCELLED_ERR_MARKER => {
+                let _ = std::fs::remove_file(&tmp_final_path);
+                return Err(e);
+            }
+            Err(_) => {}
         }
     }
 

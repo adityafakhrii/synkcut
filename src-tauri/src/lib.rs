@@ -517,7 +517,7 @@ pub(crate) async fn mux_export_mp4_internal(
         "export-progress",
         ExportProgressEvent {
             stage: "muxing".to_string(),
-            percent: 82.0,
+            percent: 90.0,
             message: "Menggabungkan suara, musik latar, dan efek suara...".to_string(),
         },
     );
@@ -528,7 +528,7 @@ pub(crate) async fn mux_export_mp4_internal(
     } else {
         15.0
     };
-    let mut args: Vec<String> = vec!["-y".to_string(), "-i".to_string(), temp_video_str];
+    let mut args: Vec<String> = vec!["-y".to_string(), "-nostdin".to_string(), "-i".to_string(), temp_video_str];
     let mut next_input_idx: usize = 1;
 
     // Input 1 (optional): Voiceover (validated local file or optional demo chime)
@@ -909,6 +909,7 @@ pub fn run() {
             hyperframes::ai_repair_hyperframe_video,
             hyperframes::ai_patch_hyperframe_video,
             hyperframes_export::export_hyperframe_mp4,
+            hyperframes_export::cancel_hyperframe_export,
             hyperframes_export::capture_hyperframe_poster,
             hyperframes_export::register_hyperframe_preview,
             motion_skills::list_motion_skills,

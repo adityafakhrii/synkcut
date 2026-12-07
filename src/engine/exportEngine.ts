@@ -11,6 +11,7 @@ import { renderProjectFrame } from "./canvasRenderer";
 import { ensureBrandLogoDecoded } from "./motionSdk";
 import { getProjectDurationMs } from "./sampleProject";
 import {
+  cancelHyperframeExport,
   exportHyperframeMp4,
   isTauriRuntime,
   muxExportMp4,
@@ -249,29 +250,62 @@ export async function exportProjectToMp4(
       elapsedMs: 0,
       etaMs: null,
     });
+    checkAborted(options.signal);
     const exportHtml = buildPlayableHyperframeHtml(project, "./vendor/");
-    const result = await exportHyperframeMp4({
-      html: exportHtml,
-      durationSec,
-      fps,
-      width,
-      height,
-      outputPath: options.outputPath,
-      audioPath: options.audioPath,
-      generateDemoAudio: options.generateDemoAudio,
-      mixPlan: buildMixPlan(project),
-      footageSegments,
-    });
-    options.onProgress?.({
-      percent: 100,
-      stage: "done",
-      message: "Export MP4 selesai!",
-      currentFrame: totalFrames,
-      totalFrames,
-      elapsedMs: performance.now() - startedAt,
-      etaMs: 0,
-    });
-    return result;
+    let abortHandler: (() => void) | null = null;
+    try {
+      const invokePromise = exportHyperframeMp4({
+        html: exportHtml,
+        durationSec,
+        fps,
+        width,
+        height,
+        outputPath: options.outputPath,
+        audioPath: options.audioPath,
+        generateDemoAudio: options.generateDemoAudio,
+        mixPlan: buildMixPlan(project),
+        footageSegments,
+      });
+      const result = await new Promise<ExportResult>((resolve, reject) => {
+        if (options.signal) {
+          if (options.signal.aborted) {
+            cancelHyperframeExport().catch(() => {});
+            reject(new ExportCancelledError());
+            return;
+          }
+          abortHandler = () => {
+            cancelHyperframeExport().catch(() => {});
+            // Allow Rust a moment to terminate child processes cleanly; reject cleanly if user cancels
+            window.setTimeout(() => reject(new ExportCancelledError()), 400);
+          };
+          options.signal.addEventListener("abort", abortHandler, { once: true });
+        }
+        invokePromise
+          .then(resolve)
+          .catch((err) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (msg.includes("__SYNKCUT_CANCELLED__")) {
+              reject(new ExportCancelledError());
+            } else {
+              reject(err);
+            }
+          });
+      });
+      options.onProgress?.({
+        percent: 100,
+        stage: "done",
+        message: "Export MP4 selesai!",
+        currentFrame: totalFrames,
+        totalFrames,
+        elapsedMs: performance.now() - startedAt,
+        etaMs: 0,
+      });
+      return result;
+    } finally {
+      if (options.signal && abortHandler) {
+        options.signal.removeEventListener("abort", abortHandler);
+      }
+    }
   }
 
   options.onProgress?.({
