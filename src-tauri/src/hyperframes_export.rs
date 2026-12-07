@@ -471,19 +471,17 @@ async fn wait_child_with_cancel_and_timeout(
     });
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-    let mut tick = tokio::time::interval(Duration::from_millis(150));
 
     loop {
-        tokio::select! {
-            res = child.wait() => {
-                let status = res.map_err(|e| format!("Gagal menunggu proses {label}: {e}"))?;
+        match child.try_wait() {
+            Ok(Some(status)) => {
                 let stderr = match stderr_handle {
                     Some(h) => h.await.unwrap_or_default(),
                     None => String::new(),
                 };
                 return Ok((status.success(), stderr));
             }
-            _ = tick.tick() => {
+            Ok(None) => {
                 if is_export_cancelled() {
                     let _ = child.kill().await;
                     let _ = child.wait().await;
@@ -494,7 +492,9 @@ async fn wait_child_with_cancel_and_timeout(
                     let _ = child.wait().await;
                     return Err(format!("Proses {label} melewati batas waktu ({timeout_secs} detik) dan dihentikan otomatis agar tidak macet."));
                 }
+                tokio::time::sleep(Duration::from_millis(150)).await;
             }
+            Err(e) => return Err(format!("Gagal menunggu proses {label}: {e}")),
         }
     }
 }
@@ -1267,40 +1267,35 @@ async fn run_footage_ffmpeg_once(
         let mut lines = BufReader::new(out_stream).lines();
         let mut last_emit = tokio::time::Instant::now();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
-        let mut tick = tokio::time::interval(Duration::from_millis(150));
 
         loop {
-            tokio::select! {
-                line_res = lines.next_line() => {
-                    match line_res {
-                        Ok(Some(line)) => {
-                            if let Some(raw_us) = line.strip_prefix("out_time_us=") {
-                                if let Ok(us) = raw_us.trim().parse::<f64>() {
-                                    let ratio = (us / 1_000_000.0 / seg_dur.max(0.1)).clamp(0.0, 0.99);
-                                    if let Some(app_h) = app {
-                                        if last_emit.elapsed() >= Duration::from_millis(280) {
-                                            last_emit = tokio::time::Instant::now();
-                                            let pct = pct_range.0 + ratio * (pct_range.1 - pct_range.0);
-                                            let _ = app_h.emit(
-                                                "export-progress",
-                                                ExportProgressEvent {
-                                                    stage: "encoding".to_string(),
-                                                    percent: pct,
-                                                    message: format!(
-                                                        "Memotong & memproses klip kamera ({:.0}%)...",
-                                                        ratio * 100.0
-                                                    ),
-                                                },
-                                            );
-                                        }
-                                    }
+            match tokio::time::timeout(Duration::from_millis(150), lines.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    if let Some(raw_us) = line.strip_prefix("out_time_us=") {
+                        if let Ok(us) = raw_us.trim().parse::<f64>() {
+                            let ratio = (us / 1_000_000.0 / seg_dur.max(0.1)).clamp(0.0, 0.99);
+                            if let Some(app_h) = app {
+                                if last_emit.elapsed() >= Duration::from_millis(280) {
+                                    last_emit = tokio::time::Instant::now();
+                                    let pct = pct_range.0 + ratio * (pct_range.1 - pct_range.0);
+                                    let _ = app_h.emit(
+                                        "export-progress",
+                                        ExportProgressEvent {
+                                            stage: "encoding".to_string(),
+                                            percent: pct,
+                                            message: format!(
+                                                "Memotong & memproses klip kamera ({:.0}%)...",
+                                                ratio * 100.0
+                                            ),
+                                        },
+                                    );
                                 }
                             }
                         }
-                        Ok(None) | Err(_) => break,
                     }
                 }
-                _ = tick.tick() => {
+                Ok(Ok(None)) | Ok(Err(_)) => break,
+                Err(_) => {
                     if is_export_cancelled() {
                         let _ = child.kill().await;
                         let _ = child.wait().await;
