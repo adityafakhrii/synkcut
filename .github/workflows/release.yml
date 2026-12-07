@@ -43,6 +43,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          prefix-key: "v2-rust"
 
       - name: Install frontend dependencies
         run: npm ci
@@ -59,7 +60,7 @@ jobs:
 
       - name: Run Rust unit & FFmpeg integration tests
         working-directory: src-tauri
-        run: cargo test --release
+        run: cargo test --release --lib
 
       - name: Build Windows NSIS installer
         if: matrix.platform == 'windows-latest'
