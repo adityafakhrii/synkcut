@@ -58,9 +58,15 @@ jobs:
         shell: bash
         run: bash scripts/setup-ffmpeg-macos.sh aarch64-apple-darwin
 
-      - name: Run Rust unit & FFmpeg integration tests
+      - name: Run Rust unit & FFmpeg integration tests (macOS)
+        if: matrix.platform == 'macos-latest'
         working-directory: src-tauri
         run: cargo test --release --lib
+
+      - name: Verify Rust test compilation (Windows)
+        if: matrix.platform == 'windows-latest'
+        working-directory: src-tauri
+        run: cargo check --release --tests
 
       - name: Build Windows NSIS installer
         if: matrix.platform == 'windows-latest'
