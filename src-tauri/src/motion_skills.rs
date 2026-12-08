@@ -660,12 +660,18 @@ mod tests {
             "design-dna-tokens",
             "motion-design-svg",
             "genjutsu-impeccable-unslop",
+            "kurzgesagt-flat-vector",
+            "dan-koe-minimal-lineart",
+            "animated-data-graph",
+            "3d-exploded-breakdown",
+            "map-route-tracker",
+            "stick-figure-whatif-story",
         ] {
             assert!(
                 BUILTIN_SKILLS.iter().any(|s| s.id == required),
                 "required skill `{required}` must be bundled offline"
             );
         }
-        assert_eq!(BUILTIN_SKILLS.len(), 13);
+        assert_eq!(BUILTIN_SKILLS.len(), 19);
     }
 }
