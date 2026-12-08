@@ -231,6 +231,12 @@ const HYPERFRAME_SKILL_IDS: &[&str] = &[
     "design-dna-tokens",
     "motion-design-svg",
     "genjutsu-impeccable-unslop",
+    "kurzgesagt-flat-vector",
+    "dan-koe-minimal-lineart",
+    "animated-data-graph",
+    "3d-exploded-breakdown",
+    "map-route-tracker",
+    "stick-figure-whatif-story",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -584,6 +590,12 @@ pub async fn ai_generate_hyperframe_video(
             "design-dna-tokens",
             "motion-design-svg",
             "genjutsu-impeccable-unslop",
+            "kurzgesagt-flat-vector",
+            "dan-koe-minimal-lineart",
+            "animated-data-graph",
+            "3d-exploded-breakdown",
+            "map-route-tracker",
+            "stick-figure-whatif-story",
         ]
         .iter()
         .map(|s| s.to_string())

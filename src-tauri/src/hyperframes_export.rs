@@ -424,16 +424,26 @@ fn resolve_ffprobe_sibling(ffmpeg_bin: &Path) -> Option<PathBuf> {
     None
 }
 
-async fn probe_clip_duration_secs(ffmpeg_bin: &Path, media_path: &str) -> Option<f64> {
-    let ffprobe_bin = resolve_ffprobe_sibling(ffmpeg_bin)?;
+#[derive(Debug, Default, Clone, Copy)]
+struct ClipMediaInfo {
+    duration_sec: Option<f64>,
+    is_hdr: bool,
+}
+
+async fn probe_clip_media_info(ffmpeg_bin: &Path, media_path: &str) -> ClipMediaInfo {
+    let Some(ffprobe_bin) = resolve_ffprobe_sibling(ffmpeg_bin) else {
+        return ClipMediaInfo::default();
+    };
     let mut cmd = Command::new(ffprobe_bin);
     cmd.args([
         "-v",
         "error",
+        "-select_streams",
+        "v:0",
         "-show_entries",
-        "format=duration",
+        "format=duration:stream=color_transfer,color_primaries,color_space,pix_fmt",
         "-of",
-        "default=noprint_wrappers=1:nokey=1",
+        "json",
         media_path,
     ])
     .stdin(Stdio::null())
@@ -442,18 +452,42 @@ async fn probe_clip_duration_secs(ffmpeg_bin: &Path, media_path: &str) -> Option
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x0800_0000);
 
-    let out = tokio::time::timeout(Duration::from_secs(6), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
+    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(6), cmd.output()).await else {
+        return ClipMediaInfo::default();
+    };
     if !out.status.success() {
-        return None;
+        return ClipMediaInfo::default();
     }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    raw.trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|d| d.is_finite() && *d > 0.05)
+    let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) else {
+        return ClipMediaInfo::default();
+    };
+    let duration_sec = val["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .or_else(|| val["format"]["duration"].as_f64())
+        .filter(|d| d.is_finite() && *d > 0.05);
+
+    let st = &val["streams"][0];
+    let trc = st["color_transfer"].as_str().unwrap_or("").to_ascii_lowercase();
+    let pri = st["color_primaries"].as_str().unwrap_or("").to_ascii_lowercase();
+    let spc = st["color_space"].as_str().unwrap_or("").to_ascii_lowercase();
+    let pix = st["pix_fmt"].as_str().unwrap_or("").to_ascii_lowercase();
+
+    let is_hdr = trc.contains("arib-std-b67")
+        || trc.contains("smpte2084")
+        || trc.contains("smpte428")
+        || trc.contains("bt2020")
+        || pri.contains("bt2020")
+        || spc.contains("bt2020")
+        || pix.contains("10le")
+        || pix.contains("10be")
+        || pix.contains("12le")
+        || pix.contains("p010");
+
+    ClipMediaInfo {
+        duration_sec,
+        is_hdr,
+    }
 }
 
 async fn wait_child_with_cancel_and_timeout(
@@ -628,6 +662,12 @@ impl CdpSession {
         let list_url = format!("http://127.0.0.1:{cdp_port}/json/list");
         let mut ws_url: Option<String> = None;
         for _ in 0..40 {
+            if is_export_cancelled() {
+                let _ = browser_child.kill().await;
+                http_handle.abort();
+                let _ = std::fs::remove_dir_all(&profile_dir);
+                return Err(CANCELLED_ERR_MARKER.to_string());
+            }
             if let Ok(resp) = client.get(&list_url).send().await {
                 if let Ok(arr) = resp.json::<Vec<Value>>().await {
                     if let Some(found) = arr.iter().find_map(|item| {
@@ -764,7 +804,8 @@ impl CdpSession {
                 "Page.captureScreenshot",
                 json!({
                     "format": "jpeg",
-                    "quality": quality
+                    "quality": quality,
+                    "optimizeForSpeed": true
                 }),
             )
             .await?;
@@ -1138,6 +1179,9 @@ async fn run_footage_ffmpeg_once(
     seg_dur: f64,
     safe_trim: f64,
     needs_loop: bool,
+    is_hdr: bool,
+    use_zscale: bool,
+    timeout_secs: u64,
     app: Option<&AppHandle>,
     pct_range: (f64, f64),
 ) -> Result<(), String> {
@@ -1151,6 +1195,24 @@ async fn run_footage_ffmpeg_once(
         String::new()
     };
 
+    // Preserve true vibrant camera color:
+    // - HDR iPhone HLG/PQ/BT.2020 clips are tone-mapped cleanly to SDR Rec.709 (desat=0 prevents pale/washed-out skin tones!)
+    // - SDR clips preserve original matrix & range cleanly without crushing contrast.
+    let hdr_tonemap_filter = if is_hdr {
+        if use_zscale {
+            ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        } else {
+            ",colorspace=all=bt709:iall=bt2020:fast=1,format=yuv420p"
+        }
+    } else {
+        ""
+    };
+    let sdr_scale_opts = if is_hdr {
+        ""
+    } else {
+        ":in_color_matrix=auto:out_color_matrix=bt709:in_range=auto:out_range=tv"
+    };
+
     let has_secondary = seg
         .secondary_path
         .as_deref()
@@ -1162,8 +1224,8 @@ async fn run_footage_ffmpeg_once(
     if let Some(sec_path) = has_secondary {
         let half_h = out_h / 2;
         let filter = format!(
-            "[0:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h},fps={fps},setsar=1[top];\
-             [1:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h},fps={fps},setsar=1[bot];\
+            "[0:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase{sdr_scale_opts},crop={out_w}:{half_h}{hdr_tonemap_filter},fps={fps},setsar=1[top];\
+             [1:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase{sdr_scale_opts},crop={out_w}:{half_h}{hdr_tonemap_filter},fps={fps},setsar=1[bot];\
              [top][bot]vstack=inputs=2{ass_filter_suffix},format=yuv420p[vout]"
         );
         if needs_loop {
@@ -1199,7 +1261,7 @@ async fn run_footage_ffmpeg_once(
         let sw = ((out_w as f64) * zoom_factor).round() as u32;
         let sh = ((out_h as f64) * zoom_factor).round() as u32;
         let vf = format!(
-            "scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps={fps},setsar=1{ass_filter_suffix},format=yuv420p"
+            "scale={sw}:{sh}:force_original_aspect_ratio=increase{sdr_scale_opts},crop={out_w}:{out_h}{hdr_tonemap_filter},fps={fps},setsar=1{ass_filter_suffix},format=yuv420p"
         );
         if needs_loop {
             cmd.args(["-stream_loop", "-1"]);
@@ -1222,9 +1284,13 @@ async fn run_footage_ffmpeg_once(
     }
 
     if codec_name == "libx264" {
-        cmd.args(["-preset", "veryfast"]);
+        cmd.args(["-preset", "ultrafast"]);
     }
     cmd.args([
+        "-threads",
+        "0",
+        "-max_muxing_queue_size",
+        "1024",
         "-b:v",
         bitrate,
         "-r",
@@ -1266,14 +1332,30 @@ async fn run_footage_ffmpeg_once(
     if let Some(out_stream) = stdout {
         let mut lines = BufReader::new(out_stream).lines();
         let mut last_emit = tokio::time::Instant::now();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+        let mut last_ratio = 0.0_f64;
 
         loop {
+            // ALWAYS check cancellation & watchdog deadline on every iteration (even when FFmpeg streams lines fast!)
+            if is_export_cancelled() {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(CANCELLED_ERR_MARKER.to_string());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(format!(
+                    "Render klip kamera melewati batas waktu ({timeout_secs} detik) dan dihentikan otomatis."
+                ));
+            }
+
             match tokio::time::timeout(Duration::from_millis(150), lines.next_line()).await {
                 Ok(Ok(Some(line))) => {
                     if let Some(raw_us) = line.strip_prefix("out_time_us=") {
                         if let Ok(us) = raw_us.trim().parse::<f64>() {
                             let ratio = (us / 1_000_000.0 / seg_dur.max(0.1)).clamp(0.0, 0.99);
+                            last_ratio = ratio;
                             if let Some(app_h) = app {
                                 if last_emit.elapsed() >= Duration::from_millis(280) {
                                     last_emit = tokio::time::Instant::now();
@@ -1296,22 +1378,29 @@ async fn run_footage_ffmpeg_once(
                 }
                 Ok(Ok(None)) | Ok(Err(_)) => break,
                 Err(_) => {
-                    if is_export_cancelled() {
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
-                        return Err(CANCELLED_ERR_MARKER.to_string());
-                    }
-                    if tokio::time::Instant::now() >= deadline {
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
-                        return Err("Render klip kamera melewati batas waktu (120 detik) dan dihentikan otomatis.".to_string());
+                    if let Some(app_h) = app {
+                        if last_emit.elapsed() >= Duration::from_secs(2) {
+                            last_emit = tokio::time::Instant::now();
+                            let pct = pct_range.0 + last_ratio * (pct_range.1 - pct_range.0);
+                            let _ = app_h.emit(
+                                "export-progress",
+                                ExportProgressEvent {
+                                    stage: "encoding".to_string(),
+                                    percent: pct,
+                                    message: format!(
+                                        "Memproses klip kamera ({:.0}%)...",
+                                        last_ratio * 100.0
+                                    ),
+                                },
+                            );
+                        }
                     }
                 }
             }
         }
     }
 
-    let (ok, stderr) = wait_child_with_cancel_and_timeout(child, 30, "selesai segmen kamera").await?;
+    let (ok, stderr) = wait_child_with_cancel_and_timeout(child, 25, "selesai segmen kamera").await?;
     let extra_err = match stderr_handle {
         Some(h) => h.await.unwrap_or_default(),
         None => String::new(),
@@ -1341,8 +1430,8 @@ pub(crate) async fn render_footage_segment_ffmpeg_with_progress(
     check_export_cancelled()?;
     let seg_dur = (seg.end_sec - seg.start_sec).max(0.2) + extra_tail_sec.max(0.0);
     let raw_trim = seg.trim_start_sec.max(0.0);
-    let clip_dur = probe_clip_duration_secs(ffmpeg_bin, &seg.media_path).await;
-    let (safe_trim, needs_loop) = match clip_dur {
+    let info = probe_clip_media_info(ffmpeg_bin, &seg.media_path).await;
+    let (safe_trim, needs_loop) = match info.duration_sec {
         Some(dur) if dur > seg_dur + 0.08 => {
             let clamped = raw_trim.min((dur - seg_dur - 0.04).max(0.0));
             (clamped, false)
@@ -1369,6 +1458,9 @@ pub(crate) async fn render_footage_segment_ffmpeg_with_progress(
         seg_dur,
         safe_trim,
         needs_loop,
+        info.is_hdr,
+        true,
+        45,
         app,
         pct_range,
     )
@@ -1377,8 +1469,13 @@ pub(crate) async fn render_footage_segment_ffmpeg_with_progress(
     match first_res {
         Ok(()) => Ok(()),
         Err(e) if e == CANCELLED_ERR_MARKER => Err(e),
-        Err(_e) if codec_name == "h264_videotoolbox" => {
-            // Automatic Apple Silicon fallback to libx264 for tricky HDR/10-bit or unusual clips
+        Err(_e) => {
+            // Clean fallback: try libx264 ultrafast (on macOS VideoToolbox) and/or colorspace fallback if zscale is missing
+            let fallback_codec = if codec_name == "h264_videotoolbox" {
+                "libx264"
+            } else {
+                codec_name
+            };
             run_footage_ffmpeg_once(
                 ffmpeg_bin,
                 seg,
@@ -1388,17 +1485,19 @@ pub(crate) async fn render_footage_segment_ffmpeg_with_progress(
                 out_w,
                 out_h,
                 fps,
-                "libx264",
+                fallback_codec,
                 bitrate,
                 seg_dur,
                 safe_trim,
                 needs_loop,
+                info.is_hdr,
+                false,
+                45,
                 app,
                 pct_range,
             )
             .await
         }
-        Err(e) => Err(e),
     }
 }
 
@@ -1509,7 +1608,7 @@ async fn render_cdp_motion_span(
             break;
         }
         let t_sec = start_sec + (fidx as f64) / (safe_fps as f64);
-        match sess.render_and_capture_jpeg(t_sec, 92).await {
+        match sess.render_and_capture_jpeg(t_sec, 86).await {
             Ok(jpg) => {
                 if let Err(e) = ff_stdin.write_all(&jpg).await {
                     pipe_err = Some(format!("FFmpeg pipe write gagal di frame {fidx}: {e}"));

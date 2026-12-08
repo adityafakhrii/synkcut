@@ -202,6 +202,76 @@ const BUILTIN_SKILLS: &[BuiltinSkillDef] = &[
   5. NO overused AI fonts (`Inter`, `Plus Jakarta Sans`, `Space Grotesk`, `Instrument Serif`). Use distinctive editorial pairings: `Newsreader` or `Bricolage Grotesque` + `DM Sans` (400-600 weights) + `JetBrains Mono` strictly for numeric data.
 - Keep display headlines balanced (`58px-72px`), sentence-case everywhere, WCAG AA contrast ≥ 4.5:1, and reserve `bottom: 190px..280px` cleanly for quiet underlined word-by-word karaoke subtitles."#,
     },
+    BuiltinSkillDef {
+        id: "kurzgesagt-flat-vector",
+        name: "Kurzgesagt Flat-Vector Explainer",
+        source: "artemnovitckii/claude-animation-skills (kurzgesagt)",
+        category: "Animasi Interaktif",
+        summary: "Ilustrasi vektor datar berlapis dengan cahaya satu sisi (crescent shadow), bintang/partikel lembut, dan tag payoff cerah.",
+        content: r#"# Skill: Kurzgesagt Flat-Vector Explainer (artemnovitckii/claude-animation-skills)
+- Ideal for science, education, tech concepts, scale comparisons, and "how things work" beats.
+- Build layered flat-vector SVG scenes: rich deep navy/indigo or vibrant editorial backdrop, subtle twinkling micro-stars/dots, crisp geometric objects lit from one side with a clean dark crescent shadow and soft outer halo.
+- Animate elements dropping or sliding into scale order with smooth overshoot (`back.out(1.4)`), paired with crisp rounded label tags and a bright celebratory payoff pill at the reveal."#,
+    },
+    BuiltinSkillDef {
+        id: "dan-koe-minimal-lineart",
+        name: "Dan Koe & Minimalistic Hairline Graphics",
+        source: "artemnovitckii/claude-animation-skills (dan-koe + minimalistic-graphics)",
+        category: "Animasi Interaktif",
+        summary: "Seni garis monokrom elegan: tangga naik, titik melompat ke orbit puncak, pohon keputusan bercabang, dan kalimat reflektif.",
+        content: r#"# Skill: Dan Koe & Minimalistic Hairline Graphics (artemnovitckii/claude-animation-skills)
+- Ideal for mindset, productivity, strategy, life-lessons, and bold hook/turn beats.
+- Use ultra-clean monochrome hairline SVG geometry (pure ink on warm white, or crisp white on matte obsidian):
+  * Rising hairline stair-steps where ONE glowing focal dot hops up each step on parabolic arcs, reaching an orbit ring with subtle sparks at the top.
+  * Or a hairline branching decision tree that splits outward recursively while active branch tips light up in the brand accent.
+- Pair with ONE quiet, sharp lowercase/sentence-case statement that turns at the climax."#,
+    },
+    BuiltinSkillDef {
+        id: "animated-data-graph",
+        name: "Self-Drawing Data Graph & Live Counter",
+        source: "artemnovitckii/claude-animation-skills (graph)",
+        category: "Data & Grafik",
+        summary: "Kurva grafik SVG yang menggambar dirinya sendiri halus disertai angka besar tabular-nums yang ikut naik di ujung garis.",
+        content: r#"# Skill: Self-Drawing Data Graph & Live Counter (artemnovitckii/claude-animation-skills)
+- Ideal for growth stories, pricing/ROI, statistics, before-vs-after metrics, and financial explainers.
+- Draw a crisp smooth SVG spline (`stroke-dasharray` + animated `stroke-dashoffset`) with a glowing tracking dot moving along `path.getPointAtLength(len * progress)`.
+- Sync ONE bold `tabular-nums` hero counter (`0 -> 100,000`, `Rp 0 -> Rp 1.5Jt`, `12% -> 94%`) directly to the curve progress so the number climbs alive with the tip and lands firmly on the payoff value."#,
+    },
+    BuiltinSkillDef {
+        id: "3d-exploded-breakdown",
+        name: "3D Exploded View & Product Teardown",
+        source: "artemnovitckii/claude-animation-skills (breakdown)",
+        category: "3D Scene & Karakter",
+        summary: "Objek 3D atau komponen berlapis terpisah vertikal dengan garis penunjuk tipis dan label bernomor (01–06).",
+        content: r#"# Skill: 3D Exploded View & Product Teardown (artemnovitckii/claude-animation-skills)
+- Ideal for product showcases, hardware/app architecture, curriculum modules, or "what's inside" reveals.
+- Stack 4-6 distinct layers of a device, stack, or system (Three.js meshes or isometric SVG cards) that separate smoothly along the Y-axis while gently rotating.
+- Draw thin horizontal leader lines out from each separated layer to clean numbered mono labels (`01 Core`, `02 Engine`, `03 UI`, etc.) staggered in sequence."#,
+    },
+    BuiltinSkillDef {
+        id: "map-route-tracker",
+        name: "Animated Map Route & Journey Path",
+        source: "artemnovitckii/claude-animation-skills (map-route)",
+        category: "Animasi Interaktif",
+        summary: "Peta kota/rute bergaya editorial dengan garis rute menggambar otomatis, kamera mengikuti, pin jatuh, dan kartu tujuan.",
+        content: r#"# Skill: Animated Map Route & Journey Path (artemnovitckii/claude-animation-skills)
+- Ideal for travel, offline class locations, delivery/logistics, step-by-step roadmaps, and customer journeys.
+- Render a clean stylized road/grid map (SVG or 3D plane), animate a bold accent route path drawing itself from Origin to Destination while the virtual camera pans along the active head dot.
+- Finish with a spring-bounced destination pin drop, distance/ETA ticker counting down to 0, and a crisp destination card."#,
+    },
+    BuiltinSkillDef {
+        id: "stick-figure-whatif-story",
+        name: "Stick-Figure, Voxel & 3D What-If Action",
+        source: "artemnovitckii/claude-animation-skills (stick-figure + zach-d-films + minecraft + low-poly)",
+        category: "Animasi Interaktif",
+        summary: "Karakter stick-figure ekspresif, slow-motion impact ripple ala What-If 3D, atau rakitan blok voxel/low-poly interaktif.",
+        content: r#"# Skill: Stick-Figure, Voxel & 3D What-If Action (artemnovitckii/claude-animation-skills)
+- Ideal for storytelling, comedy hooks, kids coding, dramatic "what if" questions, and cause-and-effect demos.
+- Pick the best interactive storytelling idiom for the scene:
+  * Expressive Stick-Figure: clean vector stick actors with expressive faces/gestures interacting with real props, paired with snappy whip-pan transitions.
+  * 3D What-If Impact: slow-motion collision moment with expanding crimson/accent force ripple rings and crisp vector callout arrows.
+  * Block-by-Block Voxel / Low-Poly Build: modular blocks or faceted low-poly pieces snapping into place in rapid staggered slams until lights/highlights turn on."#,
+    },
 ];
 
 fn skills_dir(app: &AppHandle) -> Result<PathBuf, String> {

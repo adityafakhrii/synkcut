@@ -459,12 +459,12 @@ function drawFootageWithMotion(
   } else if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
     drawCoverVideo(ctx, videoEl, 0, 0, width, height, 1);
 
-    const scrim = ctx.createLinearGradient(0, height * 0.45, 0, height);
+    // Subtle bottom subtitle-only scrim so original camera skin tones & color stay 100% crisp
+    const scrim = ctx.createLinearGradient(0, height * 0.74, 0, height);
     scrim.addColorStop(0, "rgba(0,0,0,0)");
-    scrim.addColorStop(0.65, "rgba(0,0,0,0.42)");
-    scrim.addColorStop(1, "rgba(0,0,0,0.72)");
+    scrim.addColorStop(1, "rgba(0,0,0,0.46)");
     ctx.fillStyle = scrim;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, height * 0.74, width, height * 0.26);
 
     // Subtle custom-design top accent trim bar on footage if Custom Design Direction is active
     if (customDesign && customDesign.visualStyle.cardStyle === "brutalist") {
